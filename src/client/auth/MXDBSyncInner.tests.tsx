@@ -63,9 +63,10 @@ const { storeGuestEncryptionKey, loadGuestEncryption } = await import('./guestEn
 // Delivers synchronously to every OTHER open channel with the same name, like the real API.
 
 class FakeBroadcastChannel {
+  constructor(public readonly name: string) { FakeBroadcastChannel.open.add(this); }
+
   static open = new Set<FakeBroadcastChannel>();
   onmessage: ((event: { data: unknown }) => void) | null = null;
-  constructor(public readonly name: string) { FakeBroadcastChannel.open.add(this); }
   postMessage(data: unknown) {
     for (const channel of FakeBroadcastChannel.open) {
       if (channel !== this && channel.name === this.name) channel.onmessage?.({ data });

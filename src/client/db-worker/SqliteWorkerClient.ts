@@ -2,25 +2,31 @@
 import { ulid } from 'ulidx';
 import type { Logger } from '@anupheaus/common';
 import type { WorkerRequestWithCorrelationId, WorkerResponse } from './worker-messages';
+import type { BindableValue, SqlValue } from '@sqlite.org/sqlite-wasm';
+import type { OO1Db, Sqlite3 } from './sqlite-worker-shared';
 
 // ─── Inline (no-Worker) SQLite runner for Node.js / test environments ─────────
 
-type InlineSqlite3 = any; // @sqlite.org/sqlite-wasm type (dynamic import)
+/** The Emscripten module options init accepts at runtime, which its published type leaves out. */
+type InitWithOptions = (options: { print(): void; printErr(): void }) => Promise<Sqlite3>;
 
-let inlineSqlite3Promise: Promise<InlineSqlite3> | null = null;
+/** Request parameters arrive untyped; SQLite binds them as given. */
+const toBinding = (params: unknown[] | undefined) => (params ?? []) as BindableValue[];
 
-async function getInlineSqlite3(): Promise<InlineSqlite3> {
+let inlineSqlite3Promise: Promise<Sqlite3> | null = null;
+
+async function getInlineSqlite3(): Promise<Sqlite3> {
   if (inlineSqlite3Promise == null) {
     inlineSqlite3Promise = (async () => {
-      const { default: init } = await import('@sqlite.org/sqlite-wasm') as any;
-      return init({ print: () => { /* suppress */ }, printErr: () => { /* suppress */ } });
+      const { default: init } = await import('@sqlite.org/sqlite-wasm');
+      return (init as unknown as InitWithOptions)({ print: () => { /* suppress */ }, printErr: () => { /* suppress */ } });
     })();
   }
   return inlineSqlite3Promise;
 }
 
 class InlineRunner {
-  #db: any = null;
+  #db: OO1Db | null = null;
 
   async open(_dbName: string, statements: string[]): Promise<void> {
     const sqlite3 = await getInlineSqlite3();
@@ -28,33 +34,33 @@ class InlineRunner {
     this.#db = new sqlite3.oo1.DB(':memory:', 'ct');
 
     // Register REGEXP
-    this.#db.createFunction('regexp', (_ctx: unknown, pattern: string, value: unknown) => {
+    this.#db.createFunction('regexp', (_ctx: unknown, pattern: SqlValue, value: SqlValue) => {
       // Only text matches, as in MongoDB: RegExp.test would read a missing field as the text "null".
-      if (typeof value !== 'string') return 0;
+      if (typeof pattern !== 'string' || typeof value !== 'string') return 0;
       try { return new RegExp(pattern).test(value) ? 1 : 0; } catch { return 0; }
     }, { arity: 2 });
 
-    this.#db.transaction((tx: any) => {
+    this.#db.transaction(tx => {
       for (const sql of statements) tx.exec(sql);
     });
   }
 
   exec(sql: string, params?: unknown[]): void {
     if (!this.#db) throw new Error('Database not open');
-    this.#db.exec({ sql, bind: params ?? [] });
+    this.#db.exec({ sql, bind: toBinding(params) });
   }
 
   execBatch(statements: Array<{ sql: string; params?: unknown[] }>): void {
     if (!this.#db) throw new Error('Database not open');
-    this.#db.transaction((tx: any) => {
-      for (const { sql, params } of statements) tx.exec({ sql, bind: params ?? [] });
+    this.#db.transaction(tx => {
+      for (const { sql, params } of statements) tx.exec({ sql, bind: toBinding(params) });
     });
   }
 
   query(sql: string, params?: unknown[]): Record<string, unknown>[] {
     if (!this.#db) throw new Error('Database not open');
     const rows: Record<string, unknown>[] = [];
-    this.#db.exec({ sql, bind: params ?? [], rowMode: 'object', callback: (r: any) => rows.push(r) });
+    this.#db.exec({ sql, bind: toBinding(params), rowMode: 'object', callback: row => { rows.push(row); } });
     return rows;
   }
 
@@ -172,8 +178,8 @@ export class SqliteWorkerClient {
 
   #handleMessage = ({ data }: MessageEvent<WorkerResponse | { type: string; collectionName?: string }>) => {
     // Change notifications from SharedWorker don't have a correlationId
-    if ('type' in data && (data as any).type === 'change-notification') {
-      this.#onExternalChange?.((data as any).collectionName ?? '');
+    if ('type' in data && data.type === 'change-notification') {
+      this.#onExternalChange?.(('collectionName' in data ? data.collectionName : undefined) ?? '');
       return;
     }
     const response = data as WorkerResponse;

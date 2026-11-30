@@ -114,12 +114,12 @@ export const MXDBSyncInner = createComponent('MXDBSyncInner', ({
     onPrfRef.current = async (userId: string, prfOutput: ArrayBuffer, accountId?: string) => {
       try {
         const key = await deriveKey(prfOutput);
-        const dbName = accountId ?? userId;
+        const signedInDbName = accountId ?? userId;
         // Cache the derived key so page refreshes can restore it from session without a
         // new WebAuthn ceremony (session cookie handles re-auth; PRF handles encryption).
-        saveEncryptionToSession(appName, userId, key, dbName);
+        saveEncryptionToSession(appName, userId, key, signedInDbName);
         setEncryptionKey(current => keepEncryptionKey(current, key));
-        setDbName(dbName);
+        setDbName(signedInDbName);
         reauthInProgressRef.current = false;
       } catch (err) {
         reauthInProgressRef.current = false;

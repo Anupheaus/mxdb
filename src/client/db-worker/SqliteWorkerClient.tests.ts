@@ -47,13 +47,14 @@ class FakeChannel {
 }
 
 class FakeDedicatedWorker extends FakeChannel {
-  static instances: FakeDedicatedWorker[] = [];
-  onerror: ((event: { message?: string }) => void) | null = null;
-  terminate = vi.fn();
   constructor() {
     super();
     FakeDedicatedWorker.instances.push(this);
   }
+
+  static instances: FakeDedicatedWorker[] = [];
+  onerror: ((event: { message?: string }) => void) | null = null;
+  terminate = vi.fn();
 }
 
 class FakePort extends FakeChannel {
@@ -62,11 +63,12 @@ class FakePort extends FakeChannel {
 }
 
 class FakeSharedWorker {
-  static instances: FakeSharedWorker[] = [];
-  port = new FakePort();
   constructor() {
     FakeSharedWorker.instances.push(this);
   }
+
+  static instances: FakeSharedWorker[] = [];
+  port = new FakePort();
 }
 
 afterEach(() => {
