@@ -405,7 +405,8 @@ export class DbCollection<RecordType extends Record = Record> {
     options?: DeleteOptions,
   ): Promise<boolean> {
     await this.#loadingPromise;
-    if (!Array.isArray(idsOrRecords)) return this.delete([idsOrRecords].removeNull() as any, options);
+    // The implementation handles ids and records alike, so the narrow cast only picks an overload to re-enter through.
+    if (!Array.isArray(idsOrRecords)) return this.delete([idsOrRecords].removeNull() as string[], options);
     if (idsOrRecords.length === 0) return false;
     const skipAuditAppend = options?.skipAuditAppend === true;
     const idsToDelete: string[] = [];

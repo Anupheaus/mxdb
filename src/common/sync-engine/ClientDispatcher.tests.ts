@@ -1,17 +1,21 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import '@anupheaus/common'; // ensure Object.clone and other extensions are installed
 import { AuthenticationError } from '@anupheaus/common';
-import type { Logger } from '@anupheaus/common';
+import type { Logger, Record as MXDBRecord } from '@anupheaus/common';
 import { auditor } from '../auditor';
+import type { AuditEntry } from '../auditor/auditor-models';
 
 vi.mock('../auditor/hash', () => ({
-  hashRecord: (record: any) => Promise.resolve(`mock-hash-${record.id}`),
-  deterministicJson: (v: any) => JSON.stringify(v),
-  contentHash: (v: any) => `content-${JSON.stringify(v)}`,
+  hashRecord: (record: MXDBRecord) => Promise.resolve(`mock-hash-${record.id}`),
+  deterministicJson: (v: unknown) => JSON.stringify(v),
+  contentHash: (v: unknown) => `content-${JSON.stringify(v)}`,
 }));
 import {
   ClientDispatcher,
   ClientReceiver,
+  type ClientDispatcherRequest,
+  type ClientDispatcherRequestRecord,
+  type MXDBRecordStatesRequest,
   type MXDBSyncEngineResponse,
   type MXDBUpdateRequest,
 } from '.';
@@ -221,7 +225,7 @@ describe('ClientDispatcher', () => {
     const audit1 = auditor.createAuditFrom(record1);
     const audit2 = auditor.createAuditFrom(record2);
 
-    const onPayloadRequest = vi.fn().mockImplementation((_req: any) => {
+    const onPayloadRequest = vi.fn().mockImplementation((_req: MXDBRecordStatesRequest) => {
       // Return states for both requested records
       return [{
         collectionName: 'items',
@@ -376,7 +380,7 @@ describe('ClientDispatcher', () => {
     // dispatch called with only r2 (r1 disappeared → filtered out)
     expect(onDispatch).toHaveBeenCalled();
     const dispatchArg = onDispatch.mock.calls[0]![0];
-    const ids = dispatchArg[0].records.map((r: any) => r.id);
+    const ids = dispatchArg[0].records.map((r: ClientDispatcherRequestRecord) => r.id);
     expect(ids).toEqual(['r2']);
 
     // After completion, no second dispatch should be scheduled for orphan r1
@@ -401,7 +405,7 @@ describe('ClientDispatcher', () => {
     const audit = [
       { id: 'zzz-high-branched-anchor', type: 3 /* Branched */, at: 1, by: 'srv', changes: {} },
       { id: 'aaa-low-client-update', type: 2 /* Updated */, at: 2, by: 'cli', changes: { name: { from: 'Alice', to: 'Bob' } } },
-    ] as any;
+    ] as unknown as AuditEntry[];
 
     const onStart = vi.fn().mockReturnValue([{
       collectionName: 'items',
@@ -743,13 +747,13 @@ describe('ClientDispatcher', () => {
           records: [{ record: recordV2, audit: auditV2.entries }],
         }]);
 
-      const dispatched: any[] = [];
+      const dispatched: unknown[] = [];
       const onDispatch = vi.fn()
-        .mockImplementationOnce(async (req: any) => {
+        .mockImplementationOnce(async (req: ClientDispatcherRequest) => {
           dispatched.push(JSON.parse(JSON.stringify(req)));
           throw new Error('socket has been disconnected');
         })
-        .mockImplementationOnce(async (req: any) => {
+        .mockImplementationOnce(async (req: ClientDispatcherRequest) => {
           dispatched.push(JSON.parse(JSON.stringify(req)));
           return [{ collectionName: 'items', successfulRecordIds: ['r1'] }];
         });

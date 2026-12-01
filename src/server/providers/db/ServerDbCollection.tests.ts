@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vites
 import { MongoClient } from 'mongodb';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { monotonicFactory } from 'ulidx';
-import type { Logger, Record } from '@anupheaus/common';
+import type { DataFilters, DataSorts, Logger, Record } from '@anupheaus/common';
 import { defineCollection } from '../../../common/defineCollection';
 import { MERGED_BEFORE_DELETE_ERROR, ServerDbCollection } from './ServerDbCollection';
 import { hashRecord } from '../../../common/auditor/hash';
@@ -30,6 +30,17 @@ interface TestItem extends Record {
   value?: number;
   category?: string;
   createdAt?: DateTime;
+}
+
+/** A raw stored document, read or written straight through the driver: mxdb stores string ids, not ObjectIds. */
+interface StringIdDoc {
+  _id: string;
+  [field: string]: unknown;
+}
+
+/** A raw stored record with the `_meta` mxdb writes alongside it. */
+interface StoredDocWithMeta extends StringIdDoc {
+  _meta?: { hash?: string; lastAuditEntryId?: string };
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -239,7 +250,7 @@ describe('ServerDbCollection', () => {
     it('stores _meta.hash equal to hashRecord of the read-back record', async () => {
       const col = await makeCol();
       await col.upsert(makeItem({ id: 'meta-1', name: 'Meta' }));
-      const raw = await client.db('testdb').collection(testCollection.name).findOne({ _id: 'meta-1' as any });
+      const raw = await client.db('testdb').collection<StoredDocWithMeta>(testCollection.name).findOne({ _id: 'meta-1' });
       const readBack = await col.get('meta-1');
       expect(raw?._meta?.hash).toBe(await hashRecord(readBack!));
     });
@@ -247,7 +258,7 @@ describe('ServerDbCollection', () => {
     it('stores _meta.hash when written via sync', async () => {
       const col = await makeCol();
       await col.sync({ updated: [makeItem({ id: 'sync-meta-1', name: 'SyncMeta' })], updatedAudits: [], removedIds: [] });
-      const raw = await client.db('testdb').collection(testCollection.name).findOne({ _id: 'sync-meta-1' as any });
+      const raw = await client.db('testdb').collection<StoredDocWithMeta>(testCollection.name).findOne({ _id: 'sync-meta-1' });
       const readBack = await col.get('sync-meta-1');
       expect(raw?._meta?.hash).toBe(await hashRecord(readBack!));
     });
@@ -257,7 +268,7 @@ describe('ServerDbCollection', () => {
       const item = makeItem({ id: 'la-1', name: 'LA' });
       const audit = auditor.createAuditFrom(item);
       await col.sync({ updated: [item], updatedAudits: [audit], removedIds: [] });
-      const raw = await client.db('testdb').collection(testCollection.name).findOne({ _id: 'la-1' as any });
+      const raw = await client.db('testdb').collection<StoredDocWithMeta>(testCollection.name).findOne({ _id: 'la-1' });
       expect(raw?._meta?.lastAuditEntryId).toBe(auditor.getLastEntryId(audit));
     });
 
@@ -348,7 +359,7 @@ describe('ServerDbCollection', () => {
         makeItem({ id: 'f1', name: 'Foo', category: 'x' }),
         makeItem({ id: 'f2', name: 'Bar', category: 'y' }),
       ]);
-      const { data } = await col.query({ filters: { category: 'x' } as any });
+      const { data } = await col.query({ filters: { category: 'x' } as DataFilters<TestItem> });
       expect(data).toHaveLength(1);
       expect(data[0]!.id).toBe('f1');
     });
@@ -380,14 +391,14 @@ describe('ServerDbCollection', () => {
     it('returns the first matching record', async () => {
       const col = await makeCol();
       await col.upsert(makeItem({ id: 'fi1', name: 'FindMe', category: 'match' }));
-      const result = await col.find({ category: 'match' } as any);
+      const result = await col.find({ category: 'match' });
       expect(result).toBeDefined();
       expect(result?.id).toBe('fi1');
     });
 
     it('returns undefined when no record matches', async () => {
       const col = await makeCol();
-      const result = await col.find({ category: 'no-such-category' } as any);
+      const result = await col.find({ category: 'no-such-category' });
       expect(result).toBeUndefined();
     });
   });
@@ -483,7 +494,7 @@ describe('ServerDbCollection', () => {
 
     it('omits documents that were stored without a hash', async () => {
       const col = await makeCol();
-      await client.db('testdb').collection(testCollection.name).insertOne({ _id: 'legacy-1' as any, name: 'Legacy' });
+      await client.db('testdb').collection<StringIdDoc>(testCollection.name).insertOne({ _id: 'legacy-1', name: 'Legacy' });
       expect(await col.getMeta(['legacy-1'])).toEqual([]);
     });
   });
@@ -520,13 +531,13 @@ describe('ServerDbCollection', () => {
       ['server hints with a value', { serverHints: { scope: 'all' } }],
     ])('returns every record for %s', async (_label, request) => {
       const col = await seed();
-      const { data } = await col.query(request as any);
+      const { data } = await col.query(request);
       expect(data.ids().sort()).toEqual(['a', 'b', 'c']);
     });
 
     it('filters on id', async () => {
       const col = await seed();
-      const { data } = await col.query({ filters: { id: 'b' } as any });
+      const { data } = await col.query({ filters: { id: 'b' } as DataFilters<TestItem> });
       expect(data.ids()).toEqual(['b']);
     });
 
@@ -537,13 +548,13 @@ describe('ServerDbCollection', () => {
         makeItem({ id: 'old', name: 'Old', createdAt: base.minus({ days: 5 }) }),
         makeItem({ id: 'new', name: 'New', createdAt: base.plus({ days: 5 }) }),
       ]);
-      const { data } = await col.query({ filters: { createdAt: { $gt: base } } as any });
+      const { data } = await col.query({ filters: { createdAt: { $gt: base } } as DataFilters<TestItem> });
       expect(data.ids()).toEqual(['new']);
     });
 
     it('find translates id filters', async () => {
       const col = await seed();
-      const result = await col.find({ id: 'c' } as any);
+      const result = await col.find({ id: 'c' });
       expect(result?.name).toBe('Charlie');
     });
 
@@ -559,7 +570,7 @@ describe('ServerDbCollection', () => {
       ['category then name descending', [['category', 'asc'], ['name', 'desc']], ['b', 'a', 'c']],
     ])('returns records in the requested order when sorting by %s', async (_label, sorts, expectedIds) => {
       const col = await seed();
-      const { data } = await col.query({ sorts: sorts as any });
+      const { data } = await col.query({ sorts: sorts as DataSorts<TestItem> });
       expect(data.ids()).toEqual(expectedIds);
     });
 
@@ -582,13 +593,13 @@ describe('ServerDbCollection', () => {
     it('does not alter the filters passed by the caller', async () => {
       const col = await seed();
       const filters = { $or: [{ id: 'a' }, { id: { $in: ['c'] } }] };
-      await col.query({ filters: filters as any });
+      await col.query({ filters: filters as DataFilters<TestItem> });
       expect(filters).toEqual({ $or: [{ id: 'a' }, { id: { $in: ['c'] } }] });
     });
 
     it('returns records in insertion order when no sort is requested', async () => {
       const col = await seed();
-      const { data } = await col.query({ filters: { category: { $in: ['x', 'y'] } } as any });
+      const { data } = await col.query({ filters: { category: { $in: ['x', 'y'] } } as DataFilters<TestItem> });
       expect(data.ids()).toEqual(['b', 'c', 'a']);
     });
 
@@ -609,19 +620,19 @@ describe('ServerDbCollection', () => {
       ['id with $nin', { id: { $nin: ['a', 'c'] } }, ['b']],
     ])('matches the expected records for a filter using %s', async (_label, filters, expectedIds) => {
       const col = await seed();
-      const { data } = await col.query({ filters: filters as any });
+      const { data } = await col.query({ filters: filters as DataFilters<TestItem> });
       expect(data.ids().sort()).toEqual(expectedIds);
     });
 
     it('counts matching records for an accurate total when the filter uses $or on id', async () => {
       const col = await seed();
-      const { total } = await col.query({ filters: { $or: [{ id: 'a' }, { id: 'c' }] } as any, pagination: { limit: 1 }, getAccurateTotal: true });
+      const { total } = await col.query({ filters: { $or: [{ id: 'a' }, { id: 'c' }] }, pagination: { limit: 1 }, getAccurateTotal: true });
       expect(total).toBe(2);
     });
 
     it('find translates id filters inside $or', async () => {
       const col = await seed();
-      const result = await col.find({ $or: [{ id: 'zzz' }, { id: 'c' }] } as any);
+      const result = await col.find({ $or: [{ id: 'zzz' }, { id: 'c' }] });
       expect(result?.name).toBe('Charlie');
     });
 
@@ -642,15 +653,15 @@ describe('ServerDbCollection', () => {
         ['$in holding a missing value', { category: { $in: ['y', undefined] } }, ['c', 'd']],
       ])('matches only records missing the field for %s', async (_label, filters, expectedIds) => {
         const col = await seedWithUncategorised();
-        const { data } = await col.query({ filters: filters as any });
+        const { data } = await col.query({ filters: filters as DataFilters<TestItem> });
         expect(data.ids().sort()).toEqual(expectedIds);
       });
 
       it('applies to find, distinct and an accurate total too', async () => {
         const col = await seedWithUncategorised();
-        expect((await col.find({ name: undefined } as any))).toBeUndefined();
-        expect((await col.distinct({ field: 'name', filters: { category: undefined } as any })).map(({ name }) => name)).toEqual(['Delta']);
-        const { total } = await col.query({ filters: { category: undefined } as any, getAccurateTotal: true });
+        expect((await col.find({ name: undefined }))).toBeUndefined();
+        expect((await col.distinct({ field: 'name', filters: { category: undefined } as DataFilters<TestItem> })).map(({ name }) => name)).toEqual(['Delta']);
+        const { total } = await col.query({ filters: { category: undefined }, getAccurateTotal: true });
         expect(total).toBe(1);
       });
     });
@@ -731,7 +742,7 @@ describe('ServerDbCollection', () => {
         ['$and', () => ({ $and: [{ createdAt: { $gte: base } }, { createdAt: { $lte: base } }] }), ['mid']],
       ])('matches records when DateTimes are used within %s', async (_label, makeFilters, expectedIds) => {
         const col = await seedDated();
-        const { data } = await col.query({ filters: makeFilters() as any });
+        const { data } = await col.query({ filters: makeFilters() as DataFilters<TestItem> });
         expect(data.ids().sort()).toEqual(expectedIds);
       });
     });
@@ -745,7 +756,7 @@ describe('ServerDbCollection', () => {
         makeItem({ id: 'd2', name: 'Two', category: 'cat-b', value: 1 }),
         makeItem({ id: 'd3', name: 'Three', category: 'cat-c', value: 2 }),
       ]);
-      const results = await col.distinct({ field: 'category', filters: { value: 1 } as any });
+      const results = await col.distinct({ field: 'category', filters: { value: 1 } as DataFilters<TestItem> });
       expect(results.map(record => record.category).sort()).toEqual(['cat-a', 'cat-b']);
     });
 
@@ -771,7 +782,7 @@ describe('ServerDbCollection', () => {
         makeItem({ id: 'd2', name: 'Two', category: 'cat-b' }),
         makeItem({ id: 'd3', name: 'Three', category: 'cat-c' }),
       ]);
-      const results = await col.distinct({ field: 'category', filters: { $or: [{ id: 'd1' }, { id: 'd3' }] } as any, sorts: [['category', 'asc']] });
+      const results = await col.distinct({ field: 'category', filters: { $or: [{ id: 'd1' }, { id: 'd3' }] }, sorts: [['category', 'asc']] });
       expect(results.map(record => record.category)).toEqual(['cat-a', 'cat-c']);
     });
   });
@@ -861,7 +872,7 @@ describe('ServerDbCollection', () => {
 
     it('starts an audit for a stored record that never had one', async () => {
       const col = await makeAudited();
-      await client.db('testdb').collection(auditedCollection.name).insertOne({ _id: 'au-5' as any, name: 'Unaudited', value: 0 });
+      await client.db('testdb').collection<StringIdDoc>(auditedCollection.name).insertOne({ _id: 'au-5', name: 'Unaudited', value: 0 });
 
       await col.upsert(makeItem({ id: 'au-5', name: 'Now audited' }));
 
@@ -873,7 +884,7 @@ describe('ServerDbCollection', () => {
       await col.upsert(makeItem({ id: 'au-6', name: 'Audited' }));
       await waitForAuditTypes(col, 'au-6', [AuditEntryType.Created]);
       // Change the stored record behind the audit's back (e.g. a manual DB edit).
-      await client.db('testdb').collection(auditedCollection.name).updateOne({ _id: 'au-6' as any }, { $set: { name: 'Drifted' } });
+      await client.db('testdb').collection<StringIdDoc>(auditedCollection.name).updateOne({ _id: 'au-6' }, { $set: { name: 'Drifted' } });
 
       await col.upsert(makeItem({ id: 'au-6', name: 'Latest' }));
 
@@ -887,7 +898,7 @@ describe('ServerDbCollection', () => {
       const col = await makeAudited();
       await col.upsert(makeItem({ id: 'au-6b', name: 'Audited' }));
       await waitForAuditTypes(col, 'au-6b', [AuditEntryType.Created]);
-      await client.db('testdb').collection(auditedCollection.name).updateOne({ _id: 'au-6b' as any }, { $set: { name: 'Drifted' } });
+      await client.db('testdb').collection<StringIdDoc>(auditedCollection.name).updateOne({ _id: 'au-6b' }, { $set: { name: 'Drifted' } });
       mockAuthenticatedUser.mockReturnValue({ id: 'office-1' });
 
       await col.upsert(makeItem({ id: 'au-6b', name: 'Drifted', value: 5 }));
@@ -917,7 +928,7 @@ describe('ServerDbCollection', () => {
       it('records a change written without mxdb as one entry made outside the app, which replays to the stored record', async () => {
         const col = await makeAudited();
         await storedWithHistory(col, 'dw-1');
-        await client.db('testdb').collection(auditedCollection.name).updateOne({ _id: 'dw-1' as any }, { $set: { name: 'Cancelled' } });
+        await client.db('testdb').collection<StringIdDoc>(auditedCollection.name).updateOne({ _id: 'dw-1' }, { $set: { name: 'Cancelled' } });
 
         await col.recordDirectWrites(['dw-1']);
 
@@ -934,7 +945,7 @@ describe('ServerDbCollection', () => {
         await col.recordDirectWrites(['dw-2']);
         expect(await directEntriesOf(col, 'dw-2')).toEqual([]);
 
-        await client.db('testdb').collection(auditedCollection.name).updateOne({ _id: 'dw-2' as any }, { $set: { name: 'Cancelled' } });
+        await client.db('testdb').collection<StringIdDoc>(auditedCollection.name).updateOne({ _id: 'dw-2' }, { $set: { name: 'Cancelled' } });
         await col.recordDirectWrites(['dw-2']);
         await col.recordDirectWrites(['dw-2']);
         expect(await directEntriesOf(col, 'dw-2')).toHaveLength(1);
@@ -956,11 +967,11 @@ describe('ServerDbCollection', () => {
       it('leaves a record with no history, a deleted history, an unknown id and an unaudited collection alone', async () => {
         const col = await makeAudited();
         const db = client.db('testdb');
-        await db.collection(auditedCollection.name).insertOne({ _id: 'dw-3' as any, name: 'Inserted by a script', value: 0 });
+        await db.collection<StringIdDoc>(auditedCollection.name).insertOne({ _id: 'dw-3', name: 'Inserted by a script', value: 0 });
         await storedWithHistory(col, 'dw-4');
         await col.remove('dw-4');
         await waitForAuditTypes(col, 'dw-4', [AuditEntryType.Created, AuditEntryType.Updated, AuditEntryType.Deleted]);
-        await db.collection(auditedCollection.name).insertOne({ _id: 'dw-4' as any, name: 'Put back by hand', value: 0 });
+        await db.collection<StringIdDoc>(auditedCollection.name).insertOne({ _id: 'dw-4', name: 'Put back by hand', value: 0 });
 
         await col.recordDirectWrites(['dw-3', 'dw-4', 'dw-missing']);
         const unaudited = await makeCol();
@@ -969,14 +980,14 @@ describe('ServerDbCollection', () => {
 
         expect(await col.getAudit('dw-3')).toBeUndefined();
         expect((await col.getAudit('dw-4'))!.entries.map(({ type }) => type)).toEqual([AuditEntryType.Created, AuditEntryType.Updated, AuditEntryType.Deleted]);
-        expect(await db.collection(`${testCollection.name}_sync`).countDocuments({ _id: 'dw-5' as any })).toBe(0);
+        expect(await db.collection<StringIdDoc>(`${testCollection.name}_sync`).countDocuments({ _id: 'dw-5' })).toBe(0);
       });
 
       it('never overwrites an entry written while it was recording: it reads the history again and keeps both', async () => {
         const col = await makeAudited();
         await storedWithHistory(col, 'dw-6');
         const db = client.db('testdb');
-        await db.collection(auditedCollection.name).updateOne({ _id: 'dw-6' as any }, { $set: { name: 'Cancelled' } });
+        await db.collection<StringIdDoc>(auditedCollection.name).updateOne({ _id: 'dw-6' }, { $set: { name: 'Cancelled' } });
         // Another write lands on the history between the read and the write (as a device's sync could).
         const concurrentEntry = { type: AuditEntryType.Updated, id: auditor.generateUlid(), ops: [{ type: 1, path: 'value', value: 2 }], userId: 'fitter-1' };
         const auditCollection = db.collection(AUDIT_COLLECTION_NAME);
@@ -985,8 +996,8 @@ describe('ServerDbCollection', () => {
         const spy = vi.spyOn(auditCollection.constructor.prototype, 'replaceOne').mockImplementation(async function (this: typeof auditCollection, ...args: unknown[]) {
           if (isFirstWrite && this.collectionName === AUDIT_COLLECTION_NAME) {
             isFirstWrite = false;
-            await db.collection(AUDIT_COLLECTION_NAME).updateOne({ _id: 'dw-6' as any }, { $push: { entries: concurrentEntry } } as never);
-            await db.collection(auditedCollection.name).updateOne({ _id: 'dw-6' as any }, { $set: { value: 2 } });
+            await db.collection<StringIdDoc>(AUDIT_COLLECTION_NAME).updateOne({ _id: 'dw-6' }, { $push: { entries: concurrentEntry } } as never);
+            await db.collection<StringIdDoc>(auditedCollection.name).updateOne({ _id: 'dw-6' }, { $set: { value: 2 } });
           }
           return realReplaceOne.apply(this, args);
         });
@@ -1007,8 +1018,9 @@ describe('ServerDbCollection', () => {
     it('resets a corrupt audit so it replays to the newly upserted record', async () => {
       const col = await makeAudited();
       const db = client.db('testdb');
-      await db.collection(auditedCollection.name).insertOne({ _id: 'au-7' as any, name: 'Stored', value: 0 });
-      await db.collection(AUDIT_COLLECTION_NAME).insertOne({ _id: 'au-7' as any, entries: [{ id: '01HZZZZZZZZZZZZZZZZZZZZZZZ', type: AuditEntryType.Created }] }); // Created entry missing its record payload
+      await db.collection<StringIdDoc>(auditedCollection.name).insertOne({ _id: 'au-7', name: 'Stored', value: 0 });
+      // Created entry missing its record payload
+      await db.collection<StringIdDoc>(AUDIT_COLLECTION_NAME).insertOne({ _id: 'au-7', entries: [{ id: '01HZZZZZZZZZZZZZZZZZZZZZZZ', type: AuditEntryType.Created }] });
 
       await col.upsert(makeItem({ id: 'au-7', name: 'Latest' }));
 

@@ -161,15 +161,17 @@ export function createUseRecords<
     } as UseStaticDistinct<Name, T, K>;
   }
 
-  (useRecords as any).query = useRecordsQuery;
-  (useRecords as any).get = useRecordsGet;
-  (useRecords as any).getAll = useRecordsGetAll;
-  (useRecords as any).find = useRecordsFind;
-  (useRecords as any).distinct = useRecordsDistinct;
+  Object.assign(useRecords, {
+    query: useRecordsQuery,
+    get: useRecordsGet,
+    getAll: useRecordsGetAll,
+    find: useRecordsFind,
+    distinct: useRecordsDistinct,
+  });
 
   if (is.plainObject(extensions)) {
     Object.entries(extensions).forEach(([key, fn]) => {
-      (useRecords as any)[key] = fn;
+      Object.assign(useRecords, { [key]: fn });
     });
   }
 

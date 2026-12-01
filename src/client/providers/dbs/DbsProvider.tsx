@@ -36,6 +36,7 @@ export const DbsProvider = createComponent('DbsProvider', ({
     // [LOCK-DIAG] This useMemo re-running is what drives the close→reopen churn. Logging the deps'
     // identities tells us WHICH dep changed on reconnect (encryptionKey is the prime suspect — a
     // fresh Uint8Array is produced on every re-auth).
+    // eslint-disable-next-line no-console -- [LOCK-DIAG] temporary diagnostic; must print even when no logger is supplied
     console.warn('[LOCK-DIAG] DbsProvider useMemo RE-RUN (close→open)', { t: Date.now(), name, collectionsCount: collections.length }); // [LOCK-DIAG]
     dbs.close(name);
     const configurations = collections.map(collection => configRegistry.getOrError(collection));

@@ -28,9 +28,9 @@ export const serverQuerySubscription = createServerCollectionSubscription<string
     } = baseRequest;
 
     const runQuery = () => query({
-      filters: effectiveFilters as any,
+      filters: effectiveFilters,
       pagination: effectivePagination,
-      sorts: effectiveSorts as any,
+      sorts: effectiveSorts,
       getAccurateTotal: effectiveGetAccurateTotal ?? true,
     });
 

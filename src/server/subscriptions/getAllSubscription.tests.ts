@@ -42,10 +42,11 @@ vi.mock('./pushSubscriptionResultRecords', () => ({
 // Imported AFTER the mocks above so it resolves to the unwrapped handler.
 import { serverGetAllSubscription } from './getAllSubscription';
 
+/** The mock above makes the export the raw handler; this is its shape as these tests call it. */
+const runHandler = serverGetAllSubscription as unknown as (ctx: object) => Promise<string[]>;
+
 function makeRecords(ids: string[]) {
-  const arr = ids.map(id => ({ id })) as any[];
-  (arr as any).ids = () => ids;
-  return arr;
+  return Object.assign(ids.map(id => ({ id })), { ids: () => ids });
 }
 
 function makeContext(overrides?: object) {
@@ -81,7 +82,7 @@ beforeEach(() => {
 describe('getAllSubscription', () => {
   it('calls getAll on initial subscription', async () => {
     const ctx = makeContext();
-    await (serverGetAllSubscription as any)(ctx);
+    await runHandler(ctx);
     expect(h.getAll).toHaveBeenCalledTimes(1);
     expect(h.getData).toHaveBeenCalledWith('subscription-data.additional.sub-1');
     expect(ctx.updateAdditionalData).toHaveBeenCalledWith(['r1', 'r2']);
@@ -91,7 +92,7 @@ describe('getAllSubscription', () => {
     const records = makeRecords(['r1', 'r2']);
     h.getAll.mockResolvedValue(records);
     const ctx = makeContext();
-    await (serverGetAllSubscription as any)(ctx);
+    await runHandler(ctx);
     expect(h.pushSubscriptionResultRecords).toHaveBeenCalledTimes(1);
     // removedIds should be [] since getData returns undefined (no prior ids)
     expect(h.pushSubscriptionResultRecords).toHaveBeenCalledWith(h.s2c, collectionToken, records, []);
@@ -99,13 +100,13 @@ describe('getAllSubscription', () => {
 
   it('returns initial record ids array', async () => {
     const ctx = makeContext();
-    const result = await (serverGetAllSubscription as any)(ctx);
+    const result = await runHandler(ctx);
     expect(result).toEqual(['r1', 'r2']);
   });
 
   it('calls update when record list changes', async () => {
     const ctx = makeContext();
-    await (serverGetAllSubscription as any)(ctx);
+    await runHandler(ctx);
 
     // Capture onChange callback
     const onChangeCb: () => Promise<void> = h.onChange.mock.calls[0]![1];
@@ -124,7 +125,7 @@ describe('getAllSubscription', () => {
 
   it('does NOT call update when record list is unchanged', async () => {
     const ctx = makeContext();
-    await (serverGetAllSubscription as any)(ctx);
+    await runHandler(ctx);
 
     // Capture onChange callback
     const onChangeCb: () => Promise<void> = h.onChange.mock.calls[0]![1];
@@ -147,7 +148,7 @@ describe('getAllSubscription', () => {
     h.getAll.mockResolvedValue(makeRecords(['r1']));
 
     const ctx = makeContext();
-    await (serverGetAllSubscription as any)(ctx);
+    await runHandler(ctx);
 
     expect(h.pushSubscriptionResultRecords).toHaveBeenCalledWith(
       h.s2c,
@@ -159,7 +160,7 @@ describe('getAllSubscription', () => {
 
   it('removes onChange listener on unsubscribe', async () => {
     const ctx = makeContext();
-    await (serverGetAllSubscription as any)(ctx);
+    await runHandler(ctx);
     ctx._triggerUnsubscribe();
     expect(h.removeOnChange).toHaveBeenCalledTimes(1);
     expect(h.removeOnChange).toHaveBeenCalledWith('mxdb.getAll.sub-1');

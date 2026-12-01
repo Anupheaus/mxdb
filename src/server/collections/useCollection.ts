@@ -8,7 +8,7 @@ import { isSocketDisconnectError } from '../utils/isSocketDisconnectError';
 
 const subscriptionIds = new Map<string, Unsubscribe>();
 
-function createOnChange(db: ServerDb, dbCollection: ServerDbCollection<any>, logger: Logger) {
+function createOnChange<RecordType extends Record>(db: ServerDb, dbCollection: ServerDbCollection<RecordType>, logger: Logger) {
   function onChange(subscriptionId: string, callback: (record: MXDBOnChangeEvent) => void): void;
   function onChange(callback: (record: MXDBOnChangeEvent) => void): Unsubscribe;
   function onChange(subscriptionIdOrCallback: string | ((record: MXDBOnChangeEvent) => void), callback?: (record: MXDBOnChangeEvent) => void) {
@@ -24,10 +24,10 @@ function createOnChange(db: ServerDb, dbCollection: ServerDbCollection<any>, log
       // the rejection surfaces as an unhandled promise rejection in the
       // Vitest runner because nobody awaits the callback's return value.
       try {
-        const result = userCallback(event);
-        if (result != null && typeof (result as any).catch === 'function') {
+        const result: unknown = userCallback(event);
+        if (result != null && typeof (result as { catch?: unknown; }).catch === 'function') {
           (result as Promise<unknown>).catch(err => {
-            const msg = (err as any)?.message ?? String(err);
+            const msg = (err as { message?: unknown; } | null | undefined)?.message ?? String(err);
             if (isSocketDisconnectError(err)) {
               logger.debug('onChange callback rejected (socket disconnected — expected during teardown)', {
                 collectionName: dbCollection.name, subscriptionId, error: msg,
@@ -41,7 +41,7 @@ function createOnChange(db: ServerDb, dbCollection: ServerDbCollection<any>, log
         }
       } catch (err) {
         logger.error('onChange callback threw synchronously', {
-          collectionName: dbCollection.name, subscriptionId, error: (err as any)?.message ?? String(err),
+          collectionName: dbCollection.name, subscriptionId, error: (err as { message?: unknown; } | null | undefined)?.message ?? String(err),
         });
       }
     });

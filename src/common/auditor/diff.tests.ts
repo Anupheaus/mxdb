@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { recordDiff, diffAny } from './diff';
-import { OperationType } from './auditor-models';
+import { OperationType, type AuditOperation } from './auditor-models';
 import type { Record as MXDBRecord } from '@anupheaus/common';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -308,19 +308,19 @@ describe('recordDiff — type boundaries', () => {
 
 describe('diffAny — boundary behaviours', () => {
   it('emits no op when both values are null', () => {
-    const ops: any[] = [];
+    const ops: AuditOperation[] = [];
     diffAny(null, null, 'field', ops, []);
     expect(ops).toEqual([]);
   });
 
   it('emits Replace when undefined → value (both treated as scalars)', () => {
-    const ops: any[] = [];
+    const ops: AuditOperation[] = [];
     diffAny(undefined, 'hello', 'field', ops, []);
     expect(ops).toContainEqual({ type: OperationType.Replace, path: 'field', value: 'hello' });
   });
 
   it('does not traverse into circular references (stack guard)', () => {
-    const circular: any = { id: 'r1', self: null };
+    const circular: TestRecord = { id: 'r1', self: null };
     circular.self = circular;
     // Should not throw or infinite-loop
     expect(() => recordDiff(circular, { ...circular, self: circular })).not.toThrow();

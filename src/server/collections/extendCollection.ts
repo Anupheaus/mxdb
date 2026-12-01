@@ -59,6 +59,7 @@ export interface OnClearPayload {
 export type OnQueryPurpose = 'read' | 'write';
 
 export interface OnQueryPayload {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: one payload type serves every collection's gate, and QueryProps is invariant in its record type
   request: QueryProps<any>;
   userId: string | undefined;
   /** Absent means `'read'` (gates written before this field existed treat every call as a read). */
@@ -137,6 +138,7 @@ export interface CollectionExtensionHooks<RecordType extends Record = Record> {
    * of a `'write'` answer, so an edit made offline to a record that has since left that scope is still saved
    * (and then evicted from the client, because it is no longer readable).
    */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: see OnQueryPayload.request
   onQuery?(payload: OnQueryPayload): PromiseMaybe<QueryProps<any> | void>;
 }
 

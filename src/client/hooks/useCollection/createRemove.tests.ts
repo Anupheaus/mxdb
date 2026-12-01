@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Logger } from '@anupheaus/common';
 import type { Record } from '@anupheaus/common';
+import type { DbCollection } from '../../providers';
 import { createRemove } from './createRemove';
 
 interface Row extends Record {
@@ -13,7 +14,7 @@ describe('createRemove', () => {
   let mockDelete: ReturnType<typeof vi.fn>;
   let mockRemoveAuditTrail: ReturnType<typeof vi.fn>;
   let mockNotifyRemove: ReturnType<typeof vi.fn>;
-  let mockDbCollection: any;
+  let mockDbCollection: DbCollection<Row>;
 
   beforeEach(() => {
     mockDelete = vi.fn().mockResolvedValue(undefined);
@@ -24,7 +25,7 @@ describe('createRemove', () => {
       delete: mockDelete,
       removeAuditTrail: mockRemoveAuditTrail,
       notifyRemove: mockNotifyRemove,
-    };
+    } as unknown as DbCollection<Row>; // a partial fake: only what remove uses
   });
 
   it('removes by single string id', async () => {

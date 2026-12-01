@@ -4,7 +4,7 @@ import { ulid } from 'ulidx';
 import { SqliteWorkerClient } from '../../db-worker/SqliteWorkerClient';
 import { buildTableDDL } from '../../db-worker/buildTableDDL';
 import { DbCollection } from './DbCollection';
-import type { MXDBCollectionConfig } from '../../../common/models';
+import type { MXDBCollectionConfig, MXDBCollectionIndex } from '../../../common/models';
 import type { MXDBCollectionEvent } from './models';
 
 // ---------------------------------------------------------------------------
@@ -28,7 +28,7 @@ async function createCollection(): Promise<{
   worker: SqliteWorkerClient;
 }> {
   const worker = new SqliteWorkerClient();
-  const ddl = buildTableDDL(collectionConfig.name, (collectionConfig.indexes ?? []) as any, true);
+  const ddl = buildTableDDL(collectionConfig.name, (collectionConfig.indexes ?? []) as MXDBCollectionIndex[], true);
   const openReady = worker.open(collectionConfig.name, ddl);
   const collection = new DbCollection<TestRecord>(worker, openReady, collectionConfig);
   await collection.whenReady();

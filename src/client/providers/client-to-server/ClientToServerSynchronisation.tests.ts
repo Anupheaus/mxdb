@@ -1,8 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Logger } from '@anupheaus/common';
+import type { MXDBCollection } from '../../../common';
+import type { ClientDispatcher, ClientReceiver } from '../../../common/sync-engine';
+import type { Db } from '../dbs';
 
-let capturedCdProps: any;
-let capturedCdInstance: any;
+type ClientDispatcherProps = ConstructorParameters<typeof ClientDispatcher>[1];
+
+/** The part of the mocked ClientDispatcher the tests drive directly. */
+interface MockClientDispatcher {
+  stop(): void;
+}
+
+let capturedCdProps: ClientDispatcherProps | undefined;
+let capturedCdInstance: MockClientDispatcher;
 const mockCdStart = vi.fn();
 const mockCdStop = vi.fn();
 const mockCdEnqueue = vi.fn();
@@ -14,16 +24,16 @@ vi.mock('../../../common/sync-engine', async importOriginal => {
     // Mirror the real ClientDispatcher's #started flag so `isStarted` reflects start()/stop(),
     // which the wrapper's start() guard relies on to detect a dispatcher that stopped itself.
     ClientDispatcher: class {
-      #started = false;
-      constructor(_logger: unknown, props: unknown) {
+      constructor(_logger: unknown, props: ClientDispatcherProps) {
         capturedCdProps = props;
         // eslint-disable-next-line @typescript-eslint/no-this-alias -- test needs the constructed instance
         capturedCdInstance = this;
       }
+      #started = false;
+      enqueue = mockCdEnqueue;
       get isStarted(): boolean { return this.#started; }
       start() { this.#started = true; mockCdStart(); }
       stop() { this.#started = false; mockCdStop(); }
-      enqueue = mockCdEnqueue;
     },
   };
 });
@@ -32,13 +42,13 @@ import { ClientToServerSynchronisation } from './ClientToServerSynchronisation';
 
 const logger = new Logger('test');
 
-const collections = [{ name: 'items' }, { name: 'orders' }] as any[];
+const collections = [{ name: 'items' }, { name: 'orders' }] as MXDBCollection[];
 
 function makeDb(overrides?: {
   whenReady?: () => Promise<void>;
-  getPendingStatesSync?: () => any[];
-  getAllStatesSync?: () => any[];
-  getStatesSync?: (ids: string[]) => any[];
+  getPendingStatesSync?: () => unknown[];
+  getAllStatesSync?: () => unknown[];
+  getStatesSync?: (ids: string[]) => unknown[];
   collapseAuditSync?: ReturnType<typeof vi.fn>;
   applyServerDeleteSync?: ReturnType<typeof vi.fn>;
 }) {
@@ -53,11 +63,12 @@ function makeDb(overrides?: {
   return { use: (_name: string) => col };
 }
 
-function makeC2S(db: any) {
+/** `db` is a partial fake of the Db (only the members the synchronisation touches). */
+function makeC2S(db: unknown) {
   return new ClientToServerSynchronisation({
-    clientReceiver: {} as any,
+    clientReceiver: {} as ClientReceiver,
     sendBatch: vi.fn().mockResolvedValue([]),
-    getDb: () => db,
+    getDb: () => db as Db,
     collections,
     logger,
   });
@@ -155,7 +166,7 @@ describe('ClientToServerSynchronisation', () => {
     const listener = vi.fn();
 
     c2s.onDispatchingChanged(listener);
-    capturedCdProps.onDispatching(true);
+    capturedCdProps!.onDispatching(true);
 
     expect(listener).toHaveBeenCalledOnce();
     expect(listener).toHaveBeenCalledWith(true);
@@ -166,7 +177,7 @@ describe('ClientToServerSynchronisation', () => {
     const c2s = makeC2S(db);
 
     expect(c2s.isDispatching).toBe(false);
-    capturedCdProps.onDispatching(true);
+    capturedCdProps!.onDispatching(true);
     expect(c2s.isDispatching).toBe(true);
   });
 
@@ -179,7 +190,7 @@ describe('ClientToServerSynchronisation', () => {
     c2s.onDispatchingChanged(listener);
     c2s.close();
 
-    capturedCdProps.onDispatching(true);
+    capturedCdProps!.onDispatching(true);
 
     expect(listener).not.toHaveBeenCalled();
   });
@@ -190,18 +201,18 @@ describe('ClientToServerSynchronisation', () => {
     });
     makeC2S(db);
 
-    const result = capturedCdProps.onStart();
+    const result = capturedCdProps!.onStart();
 
     expect(result).toHaveLength(2);
-    expect(result[0].collectionName).toBe('items');
-    expect(result[1].collectionName).toBe('orders');
+    expect(result[0]?.collectionName).toBe('items');
+    expect(result[1]?.collectionName).toBe('orders');
   });
 
   it('onStart sweep omits empty collections', () => {
     const db = makeDb({ getAllStatesSync: () => [] });
     makeC2S(db);
 
-    const result = capturedCdProps.onStart();
+    const result = capturedCdProps!.onStart();
 
     expect(result).toHaveLength(0);
   });
@@ -211,7 +222,7 @@ describe('ClientToServerSynchronisation', () => {
     const db = makeDb({ collapseAuditSync });
     makeC2S(db);
 
-    capturedCdProps.onUpdate([{
+    capturedCdProps!.onUpdate([{
       collectionName: 'items',
       records: [{ record: { id: 'r1' }, lastAuditEntryId: 'e1' }],
       deletedRecordIds: [],
@@ -228,7 +239,7 @@ describe('ClientToServerSynchronisation', () => {
     const db = makeDb({ collapseAuditSync, applyServerDeleteSync, getStatesSync });
     makeC2S(db);
 
-    capturedCdProps.onUpdate([{
+    capturedCdProps!.onUpdate([{
       collectionName: 'items',
       records: [],
       deletedRecordIds: ['del1'],
@@ -243,7 +254,7 @@ describe('ClientToServerSynchronisation', () => {
     const c2s = makeC2S(throwingDb);
 
     // Should not throw even if the logger.warn is called internally
-    expect(() => capturedCdProps.onUpdate([{
+    expect(() => capturedCdProps!.onUpdate([{
       collectionName: 'unknown',
       records: [],
       deletedRecordIds: [],

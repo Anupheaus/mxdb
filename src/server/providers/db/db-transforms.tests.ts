@@ -75,7 +75,7 @@ describe('dbUtils', () => {
 
     it('returns undefined for null/undefined', () => {
       expect(dbUtils.deserialize(undefined)).toBeUndefined();
-      expect(dbUtils.deserialize(null as any)).toBeUndefined();
+      expect(dbUtils.deserialize(null as unknown as MongoDocOf<Record>)).toBeUndefined();
     });
 
     it('round-trips with serialize', () => {

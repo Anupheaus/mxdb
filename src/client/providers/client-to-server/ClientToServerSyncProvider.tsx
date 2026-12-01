@@ -99,7 +99,7 @@ export const ClientToServerSyncProvider = createComponent('ClientToServerSyncPro
       catch { return undefined; }
     };
 
-    const cr = new ClientReceiver(crLogger, {
+    const receiver = new ClientReceiver(crLogger, {
       onRetrieve: <T extends MXDBRecord>(request: MXDBRecordStatesRequest): MXDBRecordStates<T> => {
         const out: MXDBRecordStates<T> = [];
         for (const item of request) {
@@ -144,8 +144,8 @@ export const ClientToServerSyncProvider = createComponent('ClientToServerSyncPro
         return response;
       },
     });
-    const c2s = new ClientToServerSynchronisation({
-      clientReceiver: cr,
+    const synchronisation = new ClientToServerSynchronisation({
+      clientReceiver: receiver,
       sendBatch: request => withTimeout(sendBatch(request), ACTION_TIMEOUT_MS, 'mxdbClientToServerSyncAction'),
       getDb: () => db,
       collections,
@@ -156,7 +156,7 @@ export const ClientToServerSyncProvider = createComponent('ClientToServerSyncPro
       onStalled: stall => onErrorRef.current?.(toSyncStalledError(stall)),
       onTooLarge: refusal => onErrorRef.current?.(toSyncTooLargeError(refusal)),
     });
-    return { cr, c2s };
+    return { cr: receiver, c2s: synchronisation };
     // Rebuilt per Db instance: DbsProvider swaps the Db whenever the encryption key changes (it can be
     // applied twice in quick succession on sign-in/registration). An engine kept from the first render
     // stays bound to the replaced Db — closed mid-open — and start() waits forever on its collections

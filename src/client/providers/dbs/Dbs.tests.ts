@@ -1,21 +1,30 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+/** The controllable Db stand-in below, as the tests see it. */
+interface FakeDb {
+  name: string;
+  afterPreviousClose: Promise<void> | undefined;
+  releaseClose: () => void;
+  closed: Promise<void>;
+  close: ReturnType<typeof vi.fn>;
+}
+
 // A controllable Db stand-in: records its constructor args and lets each test decide when close() settles.
-const { createdDbs } = vi.hoisted(() => ({ createdDbs: [] as any[] }));
+const { createdDbs } = vi.hoisted(() => ({ createdDbs: [] as FakeDb[] }));
 
 vi.mock('./Db', () => ({
   Db: class {
+    constructor(name: string, _collections: unknown, _key: unknown, _logger: unknown, afterPreviousClose?: Promise<void>) {
+      this.name = name;
+      this.afterPreviousClose = afterPreviousClose;
+      createdDbs.push(this);
+    }
     name: string;
     afterPreviousClose: Promise<void> | undefined;
     releaseClose!: () => void;
     // Created up front so a test can release it before Dbs has (asynchronously) called close().
     closed = new Promise<void>(resolve => { this.releaseClose = resolve; });
     close = vi.fn(() => this.closed);
-    constructor(name: string, _collections: unknown, _key: unknown, _logger: unknown, afterPreviousClose?: Promise<void>) {
-      this.name = name;
-      this.afterPreviousClose = afterPreviousClose;
-      createdDbs.push(this);
-    }
   },
 }));
 
@@ -36,7 +45,7 @@ describe('Dbs close → open (DbsProvider re-run without awaiting close)', () =>
     const second = dbs.open('app', []);
 
     expect(second).not.toBe(first);
-    (first as any).releaseClose();
+    (first as unknown as FakeDb).releaseClose();
     await closing;
     expect(first.close).toHaveBeenCalledOnce();
   });
@@ -44,14 +53,14 @@ describe('Dbs close → open (DbsProvider re-run without awaiting close)', () =>
   it('makes the fresh Db wait for the previous close before it opens the file', async () => {
     dbs.open('app', []);
     void dbs.close('app');
-    const second = dbs.open('app', []) as any;
+    const second = dbs.open('app', []) as unknown as FakeDb;
 
     let hasPreviousCloseSettled = false;
-    const waited = second.afterPreviousClose.then(() => { hasPreviousCloseSettled = true; });
+    const waited = second.afterPreviousClose!.then(() => { hasPreviousCloseSettled = true; });
     await Promise.resolve();
     expect(hasPreviousCloseSettled).toBe(false);
 
-    createdDbs[0].releaseClose();
+    createdDbs[0]!.releaseClose();
     await waited;
     expect(hasPreviousCloseSettled).toBe(true);
   });
@@ -61,7 +70,7 @@ describe('Dbs close → open (DbsProvider re-run without awaiting close)', () =>
     const closing = dbs.close('app');
     const second = dbs.open('app', []);
 
-    createdDbs[0].releaseClose();
+    createdDbs[0]!.releaseClose();
     await closing;
 
     expect(dbs.open('app', [])).toBe(second);

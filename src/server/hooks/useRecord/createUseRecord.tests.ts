@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Record } from '@anupheaus/common';
 import { createUseRecord } from './createUseRecord';
 
 const mockGet = vi.fn();
@@ -21,8 +22,16 @@ vi.mock('../../collections/useCollection', () => ({
   }),
 }));
 
+/** The order record these cases use; every field but `id` is optional so each case sets only what it needs. */
+interface Order extends Record {
+  name?: string;
+  status?: string;
+  active?: boolean;
+  createdAt?: string;
+}
+
 describe('createUseRecord (server)', () => {
-  const collection = { name: 'orders', type: {} as any };
+  const collection = { name: 'orders', type: {} as Order };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -32,7 +41,7 @@ describe('createUseRecord (server)', () => {
   });
 
   it('calls hydrateRecord with the loaded record', async () => {
-    const hydrateRecord = vi.fn().mockImplementation((r: any) => r ?? { id: '', name: 'New' });
+    const hydrateRecord = vi.fn().mockImplementation((r: Order | undefined) => r ?? { id: '', name: 'New' });
     const useOrder = createUseRecord('order', collection, { hydrateRecord });
     const existing = { id: '1', name: 'Existing' };
     mockGet.mockResolvedValue(existing);
@@ -86,7 +95,8 @@ describe('createUseRecord (server)', () => {
 
   it('removeOrder returns false when record is undefined', async () => {
     const useOrder = createUseRecord('order', collection, {
-      hydrateRecord: () => undefined as any,
+      // A hydrator that breaks its contract and returns no record.
+      hydrateRecord: () => undefined as unknown as Order,
     });
     const result = await useOrder('1');
     const removed = await result.removeOrder();
@@ -101,14 +111,14 @@ describe('createUseRecord (server)', () => {
     });
     mockGet.mockResolvedValue({ id: '1', name: 'Special' });
     const result = await useOrder('1');
-    expect((result as any).isSpecial).toBe(true);
+    expect(result.isSpecial).toBe(true);
   });
 
   it('passes extra args through to hydrateRecord', async () => {
     const hydrateRecord = vi.fn().mockReturnValue({ id: '', name: '' });
     mockGet.mockResolvedValue({ id: '1', name: 'Existing' });
     const useOrder = createUseRecord('order', collection, { hydrateRecord });
-    await useOrder('1', 'extra-arg' as any);
+    await useOrder('1', 'extra-arg');
     expect(hydrateRecord).toHaveBeenCalledWith(expect.objectContaining({ id: '1' }), 'extra-arg');
   });
 
@@ -118,8 +128,8 @@ describe('createUseRecord (server)', () => {
       hydrateRecord: r => r ?? { id: '', name: '' },
       extensions: { getDefault: staticFn },
     });
-    expect(typeof (useOrder as any).getDefault).toBe('function');
-    (useOrder as any).getDefault();
+    expect(typeof useOrder.getDefault).toBe('function');
+    useOrder.getDefault();
     expect(staticFn).toHaveBeenCalled();
   });
 
@@ -182,7 +192,7 @@ describe('createUseRecord (server)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    const result = await useOrder.find({ status: 'active' } as any);
+    const result = await useOrder.find({ status: 'active' });
     expect(mockFind).toHaveBeenCalledWith({ status: 'active' });
     expect(result).toEqual({ id: '1', status: 'active' });
   });
@@ -192,7 +202,7 @@ describe('createUseRecord (server)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    const result = await useOrder.find({ status: 'gone' } as any);
+    const result = await useOrder.find({ status: 'gone' });
     expect(result).toBeUndefined();
   });
 
@@ -213,7 +223,7 @@ describe('createUseRecord (server)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    await useOrder.query({ filters: { status: 'active' } as any });
+    await useOrder.query({ filters: { status: 'active' } });
     expect(mockQuery).toHaveBeenCalledWith({ filters: { status: 'active' } });
   });
 
@@ -222,7 +232,7 @@ describe('createUseRecord (server)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    const result = await useOrder.query({ filters: { status: 'gone' } as any });
+    const result = await useOrder.query({ filters: { status: 'gone' } });
     expect(result).toEqual([]);
   });
 
@@ -233,7 +243,7 @@ describe('createUseRecord (server)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    const result = await useOrder.distinct('status' as any);
+    const result = await useOrder.distinct('status');
     expect(mockDistinct).toHaveBeenCalledWith({ field: 'status' });
     expect(result).toEqual(['pending', 'active', 'closed']);
   });
@@ -243,7 +253,7 @@ describe('createUseRecord (server)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    await useOrder.distinct('status' as any, { filters: { active: true } as any });
+    await useOrder.distinct('status', { filters: { active: true } });
     expect(mockDistinct).toHaveBeenCalledWith({ field: 'status', filters: { active: true } });
   });
 });

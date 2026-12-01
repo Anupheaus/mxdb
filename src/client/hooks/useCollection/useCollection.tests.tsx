@@ -68,6 +68,8 @@ class FakeLocalCollection {
   getError: Error | undefined;
   getAllError: Error | undefined;
   distinctError: Error | undefined;
+  /** Every request the hooks asked this collection to run, in order. */
+  readonly requests: unknown[] = [];
 
   async get(ids: string[]): Promise<Widget[]> {
     if (this.getError != null) throw this.getError;
@@ -78,9 +80,6 @@ class FakeLocalCollection {
     if (this.getAllError != null) throw this.getAllError;
     return [...this.records.values()];
   }
-
-  /** Every request the hooks asked this collection to run, in order. */
-  readonly requests: unknown[] = [];
 
   async query(request: DataRequest<Widget>): Promise<QueryResults<Widget>> {
     this.requests.push(request);

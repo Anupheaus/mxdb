@@ -5,11 +5,15 @@
  */
 
 import type sqlite3InitModule from '@sqlite.org/sqlite-wasm';
+import type { SqlValue } from '@sqlite.org/sqlite-wasm';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type Sqlite3 = Awaited<ReturnType<typeof sqlite3InitModule>>;
 export type OO1Db = InstanceType<Sqlite3['oo1']['DB']>;
+
+/** An OPFS file handle's `move` (Chromium, in a worker), which the DOM typings leave out. */
+type MovableFileHandle = FileSystemFileHandle & { move(newName: string): Promise<void> };
 
 /** Mutable ref passed to acquireDbLock / releaseDbLock in place of a module-level variable. */
 export interface LockRef {
@@ -20,7 +24,9 @@ export interface LockRef {
 
 export function isOpfsAvailable(): boolean {
   try {
-    return typeof (globalThis as any).navigator?.storage?.getDirectory === 'function';
+    // `navigator` (or its storage) is absent in Node.js/test, though the DOM typings declare it.
+    const nav = (globalThis as { navigator?: { storage?: { getDirectory?: unknown } } }).navigator;
+    return typeof nav?.storage?.getDirectory === 'function';
   } catch {
     return false;
   }
@@ -32,7 +38,7 @@ export function isOpfsAvailable(): boolean {
  */
 export async function readAndDecryptOpfs(key: CryptoKey, fileName: string): Promise<Uint8Array | undefined> {
   try {
-    const root = await (navigator.storage as any).getDirectory();
+    const root = await navigator.storage.getDirectory();
     const fh = await root.getFileHandle(fileName, { create: false });
     const file = await fh.getFile();
     const buf = await file.arrayBuffer();
@@ -65,15 +71,15 @@ export async function readAndDecryptOpfs(key: CryptoKey, fileName: string): Prom
  */
 export async function flushEncrypted(s3: Sqlite3, database: OO1Db, cryptoKey: CryptoKey, encryptedFileName: string): Promise<boolean> {
   if (!isOpfsAvailable()) return false;
-  const dbBytes: Uint8Array = (s3.capi as any).sqlite3_js_db_export(database.pointer, 'main');
+  const dbBytes: Uint8Array = s3.capi.sqlite3_js_db_export(database.pointer!, 'main');
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, dbBytes as Uint8Array<ArrayBuffer>);
-  const root = await (navigator.storage as any).getDirectory();
+  const root = await navigator.storage.getDirectory();
   const fh = await root.getFileHandle(encryptedFileName, { create: true });
 
   let writable: FileSystemWritableFileStream;
   try {
-    writable = await (fh as any).createWritable({ keepExistingData: false });
+    writable = await fh.createWritable({ keepExistingData: false });
   } catch (err) {
     if (!(err instanceof Error) || !err.message.includes('swap file')) throw err;
     // Orphaned swap file may be preventing createWritable — attempt cleanup and retry.
@@ -82,15 +88,18 @@ export async function flushEncrypted(s3: Sqlite3, database: OO1Db, cryptoKey: Cr
     try {
       const swapHandle = await root.getFileHandle(swapName, { create: false });
       try { await root.removeEntry(backupSwapName); } catch { /* no prior backup, that's fine */ }
-      await (swapHandle as any).move(backupSwapName);
+      await (swapHandle as MovableFileHandle).move(backupSwapName);
+      // eslint-disable-next-line no-console -- the worker has no Logger (it cannot reach the app's); the worker console is its log
       console.warn('[mxdb-worker] Orphaned OPFS swap file — renamed and retrying flush', { encryptedFileName, backupSwapName });
     } catch (cleanupErr) {
+      // eslint-disable-next-line no-console -- the worker has no Logger (it cannot reach the app's); the worker console is its log
       console.error('[mxdb-worker] OPFS flush failed; swap cleanup also failed', { encryptedFileName, error: (cleanupErr as Error)?.message ?? String(cleanupErr) });
       return false;
     }
     try {
-      writable = await (fh as any).createWritable({ keepExistingData: false });
+      writable = await fh.createWritable({ keepExistingData: false });
     } catch (retryErr) {
+      // eslint-disable-next-line no-console -- the worker has no Logger (it cannot reach the app's); the worker console is its log
       console.error('[mxdb-worker] OPFS flush failed again after swap cleanup — giving up', { encryptedFileName, error: (retryErr as Error)?.message ?? String(retryErr) });
       return false;
     }
@@ -128,14 +137,14 @@ export async function openEncrypted(
     // Load the decrypted bytes into the in-memory DB via sqlite3_deserialize.
     // SQLITE_DESERIALIZE_FREEONCLOSE (1) — SQLite frees the buffer on close.
     // SQLITE_DESERIALIZE_RESIZEABLE (2) — buffer can grow for writes.
-    const pData = (s3.wasm as any).allocFromTypedArray(existingBytes);
-    const rc = (s3.capi as any).sqlite3_deserialize(
-      db.pointer, 'main', pData,
+    const pData = s3.wasm.allocFromTypedArray(existingBytes);
+    const rc: number = s3.capi.sqlite3_deserialize(
+      db.pointer!, 'main', pData,
       existingBytes.byteLength, existingBytes.byteLength,
       1 | 2, // FREEONCLOSE | RESIZEABLE
     );
     if (rc !== 0) {
-      (s3.wasm as any).dealloc(pData);
+      s3.wasm.dealloc(pData);
       throw new Error(`sqlite3_deserialize failed with code ${rc}`);
     }
   }
@@ -157,11 +166,11 @@ export function databaseSizeBytes(database: OO1Db): number {
 // ─── REGEXP custom function ───────────────────────────────────────────────────
 
 export function registerRegexp(_s3: Sqlite3, database: OO1Db) {
-  (database as any).createFunction('regexp', (_ctx: unknown, pattern: string, value: unknown) => {
+  database.createFunction('regexp', (_ctx: number, pattern: SqlValue, value: SqlValue) => {
     // Only text matches, as in MongoDB: RegExp.test would read a missing field as the text "null".
     if (typeof value !== 'string') return 0;
     try {
-      return new RegExp(pattern).test(value) ? 1 : 0;
+      return new RegExp(String(pattern)).test(value) ? 1 : 0;
     } catch {
       return 0;
     }
@@ -178,18 +187,21 @@ export function registerRegexp(_s3: Sqlite3, database: OO1Db) {
 export function acquireDbLock(dbName: string, lockRef: LockRef): Promise<boolean> {
   if (lockRef.release != null || typeof navigator === 'undefined' || navigator.locks == null) {
     // [LOCK-DIAG] fast-true path — either this context already holds the lock, or the Locks API is unavailable.
+    // eslint-disable-next-line no-console -- [LOCK-DIAG] lock diagnostics; the worker has no Logger, so the worker console is its log
     console.warn('[LOCK-DIAG] acquireDbLock fast-true', { t: Date.now(), dbName, alreadyHeldByThisContext: lockRef.release != null }); // [LOCK-DIAG]
     return Promise.resolve(true);
   }
   return new Promise(resolve => {
     navigator.locks.request(`mxdb-db-${dbName}`, { ifAvailable: true }, lock => {
       if (lock == null) {
+        // eslint-disable-next-line no-console -- [LOCK-DIAG] lock diagnostics; the worker has no Logger, so the worker console is its log
         console.warn('[LOCK-DIAG] acquireDbLock UNAVAILABLE — held by another context (ifAvailable=false)', { t: Date.now(), dbName }); // [LOCK-DIAG]
         resolve(false); return Promise.resolve();
       }
       let release!: () => void;
       const held = new Promise<void>(r => { release = r; });
       lockRef.release = release;
+      // eslint-disable-next-line no-console -- [LOCK-DIAG] lock diagnostics; the worker has no Logger, so the worker console is its log
       console.warn('[LOCK-DIAG] acquireDbLock ACQUIRED via navigator.locks', { t: Date.now(), dbName }); // [LOCK-DIAG]
       resolve(true);
       return held;
@@ -198,6 +210,7 @@ export function acquireDbLock(dbName: string, lockRef: LockRef): Promise<boolean
 }
 
 export function releaseDbLock(lockRef: LockRef): void {
+  // eslint-disable-next-line no-console -- [LOCK-DIAG] lock diagnostics; the worker has no Logger, so the worker console is its log
   console.warn('[LOCK-DIAG] releaseDbLock', { t: Date.now(), wasHeld: lockRef.release != null }); // [LOCK-DIAG]
   lockRef.release?.();
   lockRef.release = null;

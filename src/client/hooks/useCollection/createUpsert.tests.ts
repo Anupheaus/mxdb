@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Logger } from '@anupheaus/common';
 import type { Record } from '@anupheaus/common';
+import type { DbCollection } from '../../providers';
 import { createUpsert } from './createUpsert';
 
 interface Row extends Record {
@@ -8,14 +9,17 @@ interface Row extends Record {
   name: string;
 }
 
+/** A partial fake: only what upsert uses. */
+const fakeDbCollection = (upsert: ReturnType<typeof vi.fn>) => ({ name: 'items', upsert }) as unknown as DbCollection<Row>;
+
 describe('createUpsert', () => {
   const logger = new Logger('test');
   let mockUpsert: ReturnType<typeof vi.fn>;
-  let mockDbCollection: any;
+  let mockDbCollection: DbCollection<Row>;
 
   beforeEach(() => {
     mockUpsert = vi.fn().mockResolvedValue(undefined);
-    mockDbCollection = { name: 'items', upsert: mockUpsert };
+    mockDbCollection = fakeDbCollection(mockUpsert);
   });
 
   it('calls dbCollection.upsert with a single record', async () => {
@@ -49,7 +53,7 @@ describe('createUpsert', () => {
     mockUpsert = vi.fn().mockImplementation(
       () => new Promise<void>(resolve => resolvers.push(resolve)),
     );
-    mockDbCollection = { name: 'items', upsert: mockUpsert };
+    mockDbCollection = fakeDbCollection(mockUpsert);
 
     const upsert = createUpsert<Row>(mockDbCollection, logger);
     const records: Row[] = [

@@ -523,11 +523,11 @@ export class ServerDispatcher {
         // Any record the client acknowledged this round clears its ignore streak.
         for (const ackedId of successSet) this.#clearIgnoredCount(colName, ackedId);
 
-        const failed = col.records.filter(c => !successSet.has(getCursorId(c)));
-        if (failed.length === 0) continue;
+        const unacknowledged = col.records.filter(c => !successSet.has(getCursorId(c)));
+        if (unacknowledged.length === 0) continue;
 
         const toRequeue: (MXDBActiveRecordCursor | MXDBDeletedRecordCursor)[] = [];
-        for (const cursor of failed) {
+        for (const cursor of unacknowledged) {
           const id = getCursorId(cursor);
 
           // The client explicitly declined this record (pending C2S merge / stale / tombstone). It

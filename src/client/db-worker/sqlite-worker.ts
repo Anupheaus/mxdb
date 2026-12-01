@@ -14,6 +14,7 @@
  */
 
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
+import type { BindableValue } from '@sqlite.org/sqlite-wasm';
 import type { WorkerRequestWithCorrelationId, WorkerResponse } from './worker-messages';
 import {
   isOpfsAvailable, flushEncrypted, openEncrypted, registerRegexp, databaseSizeBytes,
@@ -63,6 +64,15 @@ const flushScheduler = createEncryptedFlushScheduler({
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+/** The Emscripten module options init accepts at runtime, which its published type leaves out. */
+type InitWithOptions = (options: { print(): void; printErr(): void }) => Promise<Sqlite3>;
+
+/** A request whose type no case handles — only a malformed message at runtime. */
+type UnknownRequest = { correlationId?: string; type?: unknown };
+
+/** Request parameters arrive untyped; SQLite binds them as given. */
+const toBinding = (params: unknown[] | undefined) => (params ?? []) as BindableValue[];
+
 function logWalProblem(message: string, meta: Record<string, unknown>): void {
   // eslint-disable-next-line no-console -- the worker has no Logger (it cannot reach the app's); the worker console is its log
   console.error(`[mxdb-worker] ${message}`, meta);
@@ -111,7 +121,7 @@ async function openDatabase(
     }
 
     if (!sqlite3) {
-      sqlite3 = await (sqlite3InitModule as any)({
+      sqlite3 = await (sqlite3InitModule as unknown as InitWithOptions)({
         print: () => { /* suppress */ },
         printErr: () => { /* suppress */ },
       });
@@ -120,7 +130,7 @@ async function openDatabase(
     // Already open with the same database — don't close+reopen (that briefly nulls `db`, so any
     // query in flight throws "Database not open"). Idempotently ensure the tables exist and reply.
     if (db && openDbName === dbName) {
-      (db as any).transaction((tx: any) => {
+      db.transaction(tx => {
         for (const sql of statements) tx.exec(sql);
       });
       reply(correlationId, null);
@@ -156,7 +166,7 @@ async function openDatabase(
 
     registerRegexp(sqlite3!, nextDb);
 
-    (nextDb as any).transaction((tx: any) => {
+    nextDb.transaction(tx => {
       for (const sql of statements) {
         tx.exec(sql);
       }
@@ -185,7 +195,7 @@ async function openDatabase(
 async function handleExec(sql: string, params: unknown[] | undefined, correlationId: string) {
   try {
     if (!db || !sqlite3) throw new Error('Database not open');
-    db.exec({ sql, bind: (params ?? []) as any });
+    db.exec({ sql, bind: toBinding(params) });
     // Logged in the same synchronous step as the write, and answered only once it is durable.
     const durable = wal?.append([{ sql, params }]);
     if (cryptoKey) flushScheduler.markDirty();
@@ -202,9 +212,9 @@ async function handleExecBatch(
 ) {
   try {
     if (!db || !sqlite3) throw new Error('Database not open');
-    (db as any).transaction((tx: any) => {
+    db.transaction(tx => {
       for (const { sql, params } of statements) {
-        tx.exec({ sql, bind: (params ?? []) as any });
+        tx.exec({ sql, bind: toBinding(params) });
       }
     });
     // Logged in the same synchronous step as the write, and answered only once it is durable.
@@ -223,7 +233,7 @@ function handleQuery(sql: string, params: unknown[] | undefined, correlationId: 
     const rows: Record<string, unknown>[] = [];
     db.exec({
       sql,
-      bind: (params ?? []) as any,
+      bind: toBinding(params),
       rowMode: 'object',
       callback: (row: Record<string, unknown>) => { rows.push(row); },
     });
@@ -240,7 +250,7 @@ function handleQueryMulti(queries: Array<{ sql: string; params?: unknown[] }>, c
       const rows: Record<string, unknown>[] = [];
       db!.exec({
         sql,
-        bind: (params ?? []) as any,
+        bind: toBinding(params),
         rowMode: 'object',
         callback: (row: Record<string, unknown>) => { rows.push(row); },
       });
@@ -309,6 +319,7 @@ self.addEventListener('message', ({ data }: MessageEvent<WorkerRequestWithCorrel
       reply(correlationId, null);
       break;
     default:
-      replyError((data as any).correlationId ?? '', `Unknown message type: ${(data as any).type}`);
+      // Unreachable by type (data is never here); a malformed message at runtime is still answered.
+      replyError((data as UnknownRequest).correlationId ?? '', `Unknown message type: ${(data as UnknownRequest).type}`);
   }
 });

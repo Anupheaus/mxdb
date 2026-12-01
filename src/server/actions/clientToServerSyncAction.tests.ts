@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { decodeTime } from 'ulidx';
 import { AuditEntryType, OperationType } from '../../common';
 import type { ClientDispatcherRequest } from '../../common/sync-engine';
+import type { Record as MXDBRecord } from '@anupheaus/common';
 
 const mockProcess = vi.fn();
 
@@ -32,18 +33,24 @@ vi.mock('../../common/sync-engine', async importOriginal => {
 
 import { withRecordLocks, handleClientToServerSync, buildServerRecordStates } from './clientToServerSyncAction';
 
+type AuditArg = Parameters<typeof buildServerRecordStates>[0][number];
+/** A partial audit holding only what these cases read, typed as the audit `buildServerRecordStates` takes. */
+const asAudit = (audit: { id: string; entries: unknown[]; }) => audit as NonNullable<AuditArg>;
+/** A live record with fields of its own, beyond the `id` every record has. */
+const asRecord = (record: MXDBRecord & { [key: string]: unknown; }): MXDBRecord => record;
+
 describe('buildServerRecordStates', () => {
   it('reports a live record that has NO server audit as active with an empty audit (disableAudit)', () => {
     // Regression: disableAudit collections have no audit, so an audit-driven build returned no state at
     // all for a live record. The SR then treated the client's synced-back copy as a deleted "ghost" and
     // pushed a delete, permanently removing the record from that client (delete-is-final).
-    const result = buildServerRecordStates([], [{ id: 'r1', name: 'Home' } as any]);
+    const result = buildServerRecordStates([], [asRecord({ id: 'r1', name: 'Home' })]);
     expect(result).toEqual([{ record: { id: 'r1', name: 'Home' }, audit: [] }]);
   });
 
   it('attaches the live record to an existing active audit', () => {
-    const audit = { id: 'a1', entries: [{ type: AuditEntryType.Created, id: 'e1', record: { id: 'a1', name: 'x' } }] } as any;
-    const result = buildServerRecordStates([audit], [{ id: 'a1', name: 'x' } as any]);
+    const audit = asAudit({ id: 'a1', entries: [{ type: AuditEntryType.Created, id: 'e1', record: { id: 'a1', name: 'x' } }] });
+    const result = buildServerRecordStates([audit], [asRecord({ id: 'a1', name: 'x' })]);
     expect(result).toEqual([{ record: { id: 'a1', name: 'x' }, audit: audit.entries }]);
   });
 
@@ -56,7 +63,7 @@ describe('buildServerRecordStates', () => {
     ];
 
     it('adds the change its history is missing, as made outside the app, dated right after the history', () => {
-      const [state] = buildServerRecordStates([{ id: 'f1', entries: history } as any], [{ id: 'f1', status: 'cancelled', notes: 'gate code 1234' } as any]);
+      const [state] = buildServerRecordStates([asAudit({ id: 'f1', entries: history })], [asRecord({ id: 'f1', status: 'cancelled', notes: 'gate code 1234' })]);
       const entries = (state as { audit: { id: string }[] }).audit;
       expect(entries.slice(0, 2)).toEqual(history);
       expect(entries[2]).toEqual({
@@ -69,26 +76,26 @@ describe('buildServerRecordStates', () => {
     });
 
     it('adds nothing when the history already ends in the live record', () => {
-      const [state] = buildServerRecordStates([{ id: 'f1', entries: history } as any], [{ id: 'f1', status: 'booked', notes: 'gate code 1234' } as any]);
+      const [state] = buildServerRecordStates([asAudit({ id: 'f1', entries: history })], [asRecord({ id: 'f1', status: 'booked', notes: 'gate code 1234' })]);
       expect((state as { audit: unknown[] }).audit).toEqual(history);
     });
 
     it('adds nothing to a deleted history, nor to a live record with no history', () => {
       const deleted = [...history, { type: AuditEntryType.Deleted, id: '01JX0000020000000000000000', userId: 'office' }];
-      const result = buildServerRecordStates([{ id: 'f1', entries: deleted } as any], [{ id: 'f1', status: 'cancelled' } as any, { id: 'f2', status: 'cancelled' } as any]);
+      const result = buildServerRecordStates([asAudit({ id: 'f1', entries: deleted })], [asRecord({ id: 'f1', status: 'cancelled' }), asRecord({ id: 'f2', status: 'cancelled' })]);
       expect(result).toEqual([{ recordId: 'f1', audit: deleted }, { record: { id: 'f2', status: 'cancelled' }, audit: [] }]);
     });
   });
 
   it('reports a deleted audit as a deleted state', () => {
-    const audit = { id: 'd1', entries: [{ type: AuditEntryType.Created, id: 'e1', record: { id: 'd1' } }, { type: AuditEntryType.Deleted, id: 'e2' }] } as any;
+    const audit = asAudit({ id: 'd1', entries: [{ type: AuditEntryType.Created, id: 'e1', record: { id: 'd1' } }, { type: AuditEntryType.Deleted, id: 'e2' }] });
     const result = buildServerRecordStates([audit], []);
     expect(result).toEqual([{ recordId: 'd1', audit: audit.entries }]);
   });
 
   it('skips null audit entries and does not duplicate an audited live record', () => {
-    const audit = { id: 'a1', entries: [{ type: AuditEntryType.Created, id: 'e1', record: { id: 'a1', name: 'x' } }] } as any;
-    const result = buildServerRecordStates([undefined as any, audit], [{ id: 'a1', name: 'x' } as any]);
+    const audit = asAudit({ id: 'a1', entries: [{ type: AuditEntryType.Created, id: 'e1', record: { id: 'a1', name: 'x' } }] });
+    const result = buildServerRecordStates([undefined, audit], [asRecord({ id: 'a1', name: 'x' })]);
     expect(result).toEqual([{ record: { id: 'a1', name: 'x' }, audit: audit.entries }]);
   });
 });

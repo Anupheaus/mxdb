@@ -102,11 +102,11 @@ export class ServerToClientSynchronisation {
           if (error instanceof Error && error.message === 'MXDB_SYNC_PAUSED') {
             throw new SyncPausedError();
           }
-          const errAny = error as any;
+          const errorDetails = error as { message?: unknown; code?: unknown; name?: unknown; } | null | undefined;
           this.#logger.warn('S2C emitS2C threw (likely client disconnect race)', {
-            errorMessage: errAny?.message ?? String(error),
-            errorCode: errAny?.code,
-            errorName: errAny?.name,
+            errorMessage: errorDetails?.message ?? String(error),
+            errorCode: errorDetails?.code,
+            errorName: errorDetails?.name,
           });
           throw error;
         }

@@ -84,6 +84,7 @@ class FakeWorkerScope {
   listeners: MessageListener[] = [];
   posted: unknown[] = [];
   onconnect: ((event: { ports: FakePort[] }) => void) | null = null;
+  onPost: ((message: unknown) => void) | null = null;
   addEventListener(type: string, listener: MessageListener): void {
     if (type === 'message') this.listeners.push(listener);
   }
@@ -91,7 +92,6 @@ class FakeWorkerScope {
     this.posted.push(message);
     this.onPost?.(message);
   }
-  onPost: ((message: unknown) => void) | null = null;
 }
 
 class FakePort {

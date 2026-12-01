@@ -201,18 +201,18 @@ function applyClientUpdate(store: ClientStore, updates: MXDBUpdateRequest, allow
       const existingAudit = (existing as ActiveStoreEntry | undefined)?.audit ?? [];
 
       // Stale guard: skip if local anchor is already newer than what this update anchors to.
-      const existingBranchUlid = auditor.getBranchUlid({ id: rec.record.id, entries: existingAudit as any }) ?? '';
+      const existingBranchUlid = auditor.getBranchUlid({ id: rec.record.id, entries: existingAudit }) ?? '';
       if (existingBranchUlid > rec.lastAuditEntryId) continue;
 
       // Collapse audit to new Branched anchor, preserving any pending entries after it.
       const collapsed = auditor.collapseToAnchor(
-        { id: rec.record.id, entries: existingAudit as any },
+        { id: rec.record.id, entries: existingAudit },
         rec.lastAuditEntryId,
       );
 
       // Replay pending entries on top of the server record to obtain the merged local view.
       const localRecord = (auditor.createRecordFrom(
-        { id: rec.record.id, entries: collapsed.entries } as any,
+        { id: rec.record.id, entries: collapsed.entries } as AuditOf<ItemRecord>,
         rec.record as ItemRecord,
       ) ?? rec.record) as ItemRecord;
 
@@ -253,16 +253,18 @@ async function applyServerUpdate(
         successIds.push(record.id);
 
         const hash = await hashRecord(record);
-        const sortedAudit = [...state.audit].sort((a, b) => (a as any).id < (b as any).id ? -1 : 1);
-        const lastAuditEntryId = (sortedAudit[sortedAudit.length - 1] as any)?.id ?? '';
-        (broadcastRecords as any[]).push({ record, lastAuditEntryId, hash });
+        const sortedAudit = [...state.audit].sort((a, b) => a.id < b.id ? -1 : 1);
+        const lastAuditEntryId = sortedAudit[sortedAudit.length - 1]?.id ?? '';
+        // The cursor carries the record's hash beyond what MXDBActiveRecordCursor declares.
+        const activeCursor = { record, lastAuditEntryId, hash };
+        broadcastRecords.push(activeCursor);
       } else {
         // Keep as tombstone so SR can retrieve the deletion audit for future merges
         colStore.set(state.recordId, { deleted: true, audit: state.audit });
         successIds.push(state.recordId);
 
-        const sortedAudit = [...state.audit].sort((a, b) => (a as any).id < (b as any).id ? -1 : 1);
-        const lastAuditEntryId = (sortedAudit[sortedAudit.length - 1] as any)?.id ?? '';
+        const sortedAudit = [...state.audit].sort((a, b) => a.id < b.id ? -1 : 1);
+        const lastAuditEntryId = sortedAudit[sortedAudit.length - 1]?.id ?? '';
         broadcastRecords.push({ recordId: state.recordId, lastAuditEntryId });
       }
     }
@@ -375,7 +377,7 @@ describe('sync engine stress test', () => {
       clientStores.push(clientStore);
 
       const cr = new ClientReceiver(makeLogger(`cr-${clientIdx}`), {
-        onRetrieve: req => readStateFromStore(clientStore, req) as any,
+        onRetrieve: <T extends MXDBRecord>(req: MXDBRecordStatesRequest) => readStateFromStore(clientStore, req) as MXDBRecordStates<T>,
         onUpdate: updates => {
           applyClientUpdate(clientStore, updates);
           const response: MXDBSyncEngineResponse = [];
@@ -457,7 +459,7 @@ describe('sync engine stress test', () => {
 
       const cd = new ClientDispatcher(makeLogger(`cd-${clientIdx}`), {
         clientReceiver: cr,
-        onPayloadRequest: req => readStateFromStore(clientStore, req) as any,
+        onPayloadRequest: <T extends MXDBRecord>(req: MXDBRecordStatesRequest) => readStateFromStore(clientStore, req) as MXDBRecordStates<T>,
         onDispatching: () => {},
         onDispatch: async (payload: ClientDispatcherRequest) => {
           // Simulate C2S network: random delay + 5% failure
@@ -536,7 +538,7 @@ describe('sync engine stress test', () => {
             // ── Delete ────────────────────────────────────────────────────
             const recordId = activeIds[Math.floor(Math.random() * activeIds.length)]!;
             const entry = clientCol.get(recordId) as ActiveStoreEntry;
-            const currentAudit = { id: recordId, entries: entry.audit as any };
+            const currentAudit = { id: recordId, entries: entry.audit };
             const deletedAudit = auditor.delete(currentAudit);
             clientCol.set(recordId, { deleted: true, audit: deletedAudit.entries as AuditEntry[] });
             cd.enqueue({ collectionName: COLLECTION_NAME, recordId });
@@ -553,7 +555,7 @@ describe('sync engine stress test', () => {
             };
             // Pass entry.record as baseRecord so the diff produces an Updated entry
             // (not a Created entry), ensuring isBranchOnly() correctly returns false.
-            const currentAudit: AuditOf<ItemRecord> = { id: recordId, entries: entry.audit as any };
+            const currentAudit: AuditOf<ItemRecord> = { id: recordId, entries: entry.audit as AuditEntry<ItemRecord>[] };
             const newAudit = auditor.updateAuditWith(updatedRecord, currentAudit, entry.record);
             clientCol.set(recordId, { record: updatedRecord, audit: newAudit.entries as AuditEntry[] });
             cd.enqueue({ collectionName: COLLECTION_NAME, recordId });

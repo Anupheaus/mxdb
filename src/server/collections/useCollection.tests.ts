@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Record } from '@anupheaus/common';
 
 const mockUseDb = vi.fn();
 const mockUseLogger = vi.fn();
@@ -84,7 +85,7 @@ describe('useCollection', () => {
 
   it('looks up collection by MXDBCollection object', () => {
     const db = mockUseDb();
-    useCollection({ name: 'items' } as any);
+    useCollection({ name: 'items', type: {} as Record });
     expect(db.use).toHaveBeenCalledWith('items');
   });
 

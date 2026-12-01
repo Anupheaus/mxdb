@@ -37,10 +37,11 @@ vi.mock('./pushSubscriptionResultRecords', () => ({
 // Imported AFTER the mocks above so it resolves to the unwrapped handler.
 import { serverDistinctSubscription } from './distinctSubscription';
 
+/** The mock above makes the export the raw handler; this is its shape as these tests call it. */
+const runHandler = serverDistinctSubscription as unknown as (ctx: object) => Promise<string>;
+
 function makeRecords(ids: string[]) {
-  const arr = ids.map(id => ({ id })) as any[];
-  (arr as any).ids = () => ids;
-  return arr;
+  return Object.assign(ids.map(id => ({ id })), { ids: () => ids });
 }
 
 function makeContext(overrides?: object) {
@@ -75,7 +76,7 @@ beforeEach(() => {
 describe('distinctSubscription', () => {
   it('calls distinct with request on initial subscription', async () => {
     const ctx = makeContext();
-    await (serverDistinctSubscription as any)(ctx);
+    await runHandler(ctx);
     expect(h.distinct).toHaveBeenCalledTimes(1);
     expect(h.distinct).toHaveBeenCalledWith({ field: 'name' });
   });
@@ -84,21 +85,21 @@ describe('distinctSubscription', () => {
     const records = makeRecords(['r1', 'r2']);
     h.distinct.mockResolvedValue(records);
     const ctx = makeContext();
-    await (serverDistinctSubscription as any)(ctx);
+    await runHandler(ctx);
     expect(h.pushSubscriptionResultRecords).toHaveBeenCalledTimes(1);
     expect(h.pushSubscriptionResultRecords).toHaveBeenCalledWith(h.s2c, collectionToken, records, []);
   });
 
   it('returns a hash string of initial record ids', async () => {
     const ctx = makeContext();
-    const result = await (serverDistinctSubscription as any)(ctx);
+    const result = await runHandler(ctx);
     expect(typeof result).toBe('string');
     expect(result.length).toBeGreaterThan(0);
   });
 
   it('registers onChange listener', async () => {
     const ctx = makeContext();
-    await (serverDistinctSubscription as any)(ctx);
+    await runHandler(ctx);
     expect(h.onChange).toHaveBeenCalledTimes(1);
     expect(h.onChange).toHaveBeenCalledWith('mxdb.distinct.sub-1', expect.any(Function));
   });
@@ -106,7 +107,7 @@ describe('distinctSubscription', () => {
   it('calls update when records change', async () => {
     const ctx = makeContext();
     // Run initial subscription
-    const initialHash = await (serverDistinctSubscription as any)(ctx);
+    const initialHash = await runHandler(ctx);
 
     // Capture onChange callback
     const onChangeCb: () => Promise<void> = h.onChange.mock.calls[0]![1];
@@ -122,7 +123,7 @@ describe('distinctSubscription', () => {
     await onChangeCb();
 
     expect(ctx.update).toHaveBeenCalledTimes(1);
-    const callArg = (ctx.update as any).mock.calls[0]![0];
+    const callArg = ctx.update.mock.calls[0]![0];
     expect(typeof callArg).toBe('string');
     expect(callArg.length).toBeGreaterThan(0);
     expect(callArg).not.toBe(initialHash);
@@ -134,7 +135,7 @@ describe('distinctSubscription', () => {
     // at call time, so we must supply it upfront.
     const expectedHash = ['r1', 'r2'].join('|').hash();
     const ctx = makeContext({ previousResponse: expectedHash });
-    await (serverDistinctSubscription as any)(ctx);
+    await runHandler(ctx);
 
     // Capture onChange callback
     const onChangeCb: () => Promise<void> = h.onChange.mock.calls[0]![1];
@@ -147,7 +148,7 @@ describe('distinctSubscription', () => {
 
   it('removes onChange listener on unsubscribe', async () => {
     const ctx = makeContext();
-    await (serverDistinctSubscription as any)(ctx);
+    await runHandler(ctx);
     ctx._triggerUnsubscribe();
     expect(h.removeOnChange).toHaveBeenCalledTimes(1);
     expect(h.removeOnChange).toHaveBeenCalledWith('mxdb.distinct.sub-1');

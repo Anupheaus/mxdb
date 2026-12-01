@@ -3,6 +3,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ServerDbCollectionEvents } from './ServerDbCollectionEvents';
 import type { ServerDbChangeEvent } from './server-db-models';
 
+type StreamEvent = Parameters<ServerDbCollectionEvents['process']>[0];
+
+/** A partial change-stream event carrying only the fields `process` reads (documents may hold any fields). */
+const streamEvent = (event: object) => event as StreamEvent;
+
 // The global e2eVitestSetup vi.mock('@anupheaus/common') strips the side-effect that installs
 // Date.isIsoString, so dbUtils.deserialize would throw at runtime inside the debounce callback.
 // These tests verify debouncing and batching behaviour only — not serialisation — so we mock the
@@ -40,14 +45,14 @@ describe('ServerDbCollectionEvents', () => {
       onAfterDispatch,
     });
 
-    events.process({
+    events.process(streamEvent({
       operationType: 'insert',
       fullDocument: { _id: '1', name: 'a' },
-    } as any);
-    events.process({
+    }));
+    events.process(streamEvent({
       operationType: 'update',
       fullDocument: { _id: '2', name: 'b' },
-    } as any);
+    }));
 
     expect(cb).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(50);
@@ -73,8 +78,8 @@ describe('ServerDbCollectionEvents', () => {
       debounceMs: 30,
     });
 
-    events.process({ operationType: 'delete', documentKey: { _id: 'id1' } } as any);
-    events.process({ operationType: 'delete', documentKey: { _id: 'id2' } } as any);
+    events.process(streamEvent({ operationType: 'delete', documentKey: { _id: 'id1' } }));
+    events.process(streamEvent({ operationType: 'delete', documentKey: { _id: 'id2' } }));
 
     await vi.advanceTimersByTimeAsync(30);
     expect(cb).toHaveBeenCalledTimes(1);
@@ -96,9 +101,9 @@ describe('ServerDbCollectionEvents', () => {
       debounceMs: 100,
     });
 
-    events.process({ operationType: 'insert', fullDocument: { _id: '1', name: 'a' } } as any);
+    events.process(streamEvent({ operationType: 'insert', fullDocument: { _id: '1', name: 'a' } }));
     await vi.advanceTimersByTimeAsync(50);
-    events.process({ operationType: 'insert', fullDocument: { _id: '2', name: 'b' } } as any);
+    events.process(streamEvent({ operationType: 'insert', fullDocument: { _id: '2', name: 'b' } }));
     expect(cb).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(50);
     expect(cb).not.toHaveBeenCalled();

@@ -21,6 +21,7 @@ class Dbs {
     logger?: Logger,
   ) {
     const existing = this.#dbs.get(name);
+    // eslint-disable-next-line no-console -- [LOCK-DIAG] temporary diagnostic; must print even when no logger is supplied
     console.warn('[LOCK-DIAG] Dbs.open', { t: Date.now(), name, reusedExisting: existing != null, waitsForClose: this.#closing.has(name) }); // [LOCK-DIAG]
     if (existing != null) return existing;
     const db = new Db(name, collections, encryptionKey, logger, this.#closing.get(name));
@@ -39,6 +40,7 @@ class Dbs {
    */
   public close(name: string): Promise<void> {
     const db = this.#dbs.get(name);
+    // eslint-disable-next-line no-console -- [LOCK-DIAG] temporary diagnostic; must print even when no logger is supplied
     console.warn('[LOCK-DIAG] Dbs.close START', { t: Date.now(), name, present: db != null }); // [LOCK-DIAG]
     if (db == null) return this.#closing.get(name) ?? Promise.resolve();
     this.#dbs.delete(name);
@@ -49,6 +51,7 @@ class Dbs {
       .then(() => db.close())
       .finally(() => {
         if (this.#closing.get(name) === closing) this.#closing.delete(name);
+        // eslint-disable-next-line no-console -- [LOCK-DIAG] temporary diagnostic; must print even when no logger is supplied
         console.warn('[LOCK-DIAG] Dbs.close DONE', { t: Date.now(), name }); // [LOCK-DIAG]
       });
     this.#closing.set(name, closing);

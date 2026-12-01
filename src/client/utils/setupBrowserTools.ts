@@ -1,3 +1,6 @@
+/** A directory handle's async `entries()`, which the DOM typings in use leave out. */
+type IterableDirectoryHandle = FileSystemDirectoryHandle & { entries(): AsyncIterable<[string, FileSystemHandle]> };
+
 export function setupBrowserTools(appName: string) {
   const tools: Record<string, unknown> = {
     async listDatabases() {
@@ -21,8 +24,7 @@ export function setupBrowserTools(appName: string) {
       };
 
       const walk = async (dir: FileSystemDirectoryHandle, prefix: string) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        for await (const [name, handle] of (dir as any).entries()) {
+        for await (const [name, handle] of (dir as IterableDirectoryHandle).entries()) {
           const path = prefix ? `${prefix}/${name}` : name;
           if (handle.kind === 'directory') {
             await walk(handle as FileSystemDirectoryHandle, path);
@@ -59,5 +61,5 @@ export function setupBrowserTools(appName: string) {
     };
   }
 
-  (window as any).mxdb = tools;
+  (window as Window & { mxdb?: unknown }).mxdb = tools;
 }

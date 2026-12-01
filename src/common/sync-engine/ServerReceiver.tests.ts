@@ -1,19 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@anupheaus/common'; // ensure Object.clone and other extensions are installed
-import type { Logger } from '@anupheaus/common';
+import type { Logger, Record as MXDBRecord } from '@anupheaus/common';
 import { auditor, AuditEntryType, type AuditEntry } from '../auditor';
 import {
   ServerReceiver,
   ServerDispatcher,
   type MXDBRecordStates,
   type MXDBRecordCursors,
+  type MXDBRecordCursorsByCollection,
   type ClientDispatcherRequest,
 } from '.';
 
 vi.mock('../auditor/hash', () => ({
-  hashRecord: (record: any) => Promise.resolve(`mock-hash-${record.id}`),
-  deterministicJson: (v: any) => JSON.stringify(v),
-  contentHash: (v: any) => `content-${JSON.stringify(v)}`,
+  hashRecord: (record: MXDBRecord) => Promise.resolve(`mock-hash-${record.id}`),
+  deterministicJson: (v: unknown) => JSON.stringify(v),
+  contentHash: (v: unknown) => `content-${JSON.stringify(v)}`,
 }));
 
 const mockLogger = {
@@ -35,10 +36,10 @@ describe('ServerReceiver', () => {
 
   function makeSD() {
     // onDispatch returns success for all records in the payload to prevent infinite retry loops
-    const onDispatch = vi.fn().mockImplementation(async (payload: any) => {
-      return payload.map((col: any) => ({
+    const onDispatch = vi.fn().mockImplementation(async (payload: MXDBRecordCursors) => {
+      return payload.map((col: MXDBRecordCursorsByCollection) => ({
         collectionName: col.collectionName,
-        successfulRecordIds: col.records.map((r: any) => r.record?.id ?? r.recordId),
+        successfulRecordIds: col.records.map(r => ('record' in r ? r.record.id : r.recordId)),
       }));
     });
     const sd = new ServerDispatcher(mockLogger, { onDispatch });
@@ -77,7 +78,7 @@ describe('ServerReceiver', () => {
     // Branched-only record (no entries to merge) that the client already holds at mock-hash-r1.
     const request: ClientDispatcherRequest = [{
       collectionName: 'items',
-      records: [{ id: 'r1', hash: 'mock-hash-r1', entries: [{ type: AuditEntryType.Branched, id: 'branch-1' } as any] }],
+      records: [{ id: 'r1', hash: 'mock-hash-r1', entries: [{ type: AuditEntryType.Branched, id: 'branch-1' } as AuditEntry] }],
     }];
 
     const onRetrieveMeta = vi.fn().mockResolvedValue([{
@@ -109,7 +110,7 @@ describe('ServerReceiver', () => {
     // Client holds a STALE hash (≠ the server's current mock-hash-r1).
     const request: ClientDispatcherRequest = [{
       collectionName: 'items',
-      records: [{ id: 'r1', hash: 'stale-hash', entries: [{ type: AuditEntryType.Branched, id: 'branch-1' } as any] }],
+      records: [{ id: 'r1', hash: 'stale-hash', entries: [{ type: AuditEntryType.Branched, id: 'branch-1' } as AuditEntry] }],
     }];
 
     const onRetrieveMeta = vi.fn().mockResolvedValue([{
@@ -185,7 +186,7 @@ describe('ServerReceiver', () => {
     const fakeUpdateEntry = { type: AuditEntryType.Updated, id: 'ulid-1', ops: [] };
     const request: ClientDispatcherRequest = [{
       collectionName: 'items',
-      records: [{ id: 'r1', entries: [fakeUpdateEntry as any] }],
+      records: [{ id: 'r1', entries: [fakeUpdateEntry as AuditEntry] }],
     }];
 
     const result = await sr.process(request);
@@ -234,7 +235,7 @@ describe('ServerReceiver', () => {
     const fakeUpdateEntry = { type: AuditEntryType.Updated, id: 'ulid-update-1', ops: [] };
     const request: ClientDispatcherRequest = [{
       collectionName: 'items',
-      records: [{ id: 'ghost-2', hash: 'mock-hash-ghost-2', entries: [fakeUpdateEntry as any] }],
+      records: [{ id: 'ghost-2', hash: 'mock-hash-ghost-2', entries: [fakeUpdateEntry as AuditEntry] }],
     }];
 
     const result = await sr.process(request);

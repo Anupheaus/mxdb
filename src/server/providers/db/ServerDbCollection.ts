@@ -2,7 +2,7 @@ import type { DataFilters, DataResponse, Logger } from '@anupheaus/common';
 import { bind, DataSorts, Error as CommonError, InternalError, is, type Record } from '@anupheaus/common';
 import type { MXDBCollectionConfig, MXDBCollectionIndex } from '../../../common';
 import { configRegistry, type MongoDocOf, type MXDBCollection, type QueryProps, type DistinctProps } from '../../../common';
-import type { ClientSession, Collection, Db, Document, IndexDescriptionInfo, Sort, WithId } from 'mongodb';
+import type { ClientSession, Collection, Db, Document, Filter, IndexDescriptionInfo, Sort, WithId } from 'mongodb';
 import { dbUtils } from './db-transforms';
 import { useAuthentication } from '@anupheaus/nexus/server';
 import { DateTime } from 'luxon';
@@ -62,6 +62,30 @@ function toMongoFilterValue(value: unknown): unknown {
     key === 'id' ? '_id' : key,
     toMongoFilterValue(nestedValue),
   ]));
+}
+
+/**
+ * A filter matching the document with this id. The driver's `Filter` cannot see through `MongoDocOf`'s `id` → `_id`
+ * remapping for a generic record type, so the shape is asserted here once rather than at every call.
+ */
+function byId<T extends Document>(id: string): Filter<T> {
+  return { _id: id } as Filter<T>;
+}
+
+/** A filter matching the documents with any of these ids (see `byId`). */
+function byIds<T extends Document>(ids: string[]): Filter<T> {
+  return { _id: { $in: ids } } as Filter<T>;
+}
+
+/** The fields of a (usually MongoDB driver) error that are worth logging; any of them may be missing. */
+interface MongoErrorFields {
+  name?: unknown;
+  message?: unknown;
+  code?: unknown;
+  codeName?: unknown;
+  errorLabels?: unknown;
+  stack?: unknown;
+  hasErrorLabel?: (label: string) => boolean;
 }
 
 /** MongoDB error code returned by `createCollection` when the namespace already exists. */
@@ -204,8 +228,8 @@ export class ServerDbCollection<RecordType extends Record = Record> {
   public async get(ids: string | string[]): Promise<RecordType | RecordType[] | undefined> {
     const collection = await this.#getCollection();
     const isArray = Array.isArray(ids);
-    const justIds = (isArray ? ids : [ids]) as any[];
-    const docs = (await collection.find({ _id: { $in: justIds } }).toArray()).mapWithoutNull(dbUtils.deserialize);
+    const justIds = isArray ? ids : [ids];
+    const docs = (await collection.find(byIds(justIds)).toArray()).mapWithoutNull(dbUtils.deserialize);
     return isArray ? docs : docs[0];
   }
 
@@ -218,8 +242,8 @@ export class ServerDbCollection<RecordType extends Record = Record> {
     if (this.#config.disableAudit === true) return Array.isArray(ids) ? [] : undefined;
     const collection = await this.#getAuditCollection();
     const isArray = Array.isArray(ids);
-    const justIds = (isArray ? ids : [ids]) as any[];
-    const docs = (await collection.find({ _id: { $in: justIds } }).toArray()).mapWithoutNull(dbUtils.deserialize) as ServerAuditOf<RecordType>[];
+    const justIds = isArray ? ids : [ids];
+    const docs = (await collection.find(byIds(justIds)).toArray()).mapWithoutNull(dbUtils.deserialize) as ServerAuditOf<RecordType>[];
     return isArray ? docs : docs[0];
   }
 
@@ -233,7 +257,7 @@ export class ServerDbCollection<RecordType extends Record = Record> {
   public async getMeta(ids: string[]): Promise<{ id: string; hash: string; lastAuditEntryId?: string }[]> {
     if (ids.length === 0) return [];
     const collection = await this.#getCollection();
-    const docs = await collection.find({ _id: { $in: ids as any[] } }, { projection: { _meta: 1 } }).toArray();
+    const docs = await collection.find(byIds(ids), { projection: { _meta: 1 } }).toArray();
     const result: { id: string; hash: string; lastAuditEntryId?: string }[] = [];
     for (const doc of docs) {
       const meta = (doc as { _meta?: { hash?: string; lastAuditEntryId?: string } })._meta;
@@ -323,7 +347,7 @@ export class ServerDbCollection<RecordType extends Record = Record> {
   public async getAuditIds(ids: string[]): Promise<string[]> {
     if (this.#config.disableAudit === true || ids.length === 0) return [];
     const collection = await this.#getAuditCollection();
-    const docs = await collection.find({ _id: { $in: ids as any[] } }, { projection: { _id: 1 } }).toArray();
+    const docs = await collection.find(byIds(ids), { projection: { _id: 1 } }).toArray();
     return docs.map(({ _id }) => String(_id));
   }
 
@@ -364,7 +388,7 @@ export class ServerDbCollection<RecordType extends Record = Record> {
       const docs = await Promise.all(toWrite.map(record => dbUtils.serializeWithMeta(record)));
       const writeRecords = async (session?: ClientSession) => {
         const result = await collection.bulkWrite(
-          toWrite.map((record, index) => ({ replaceOne: { replacement: docs[index]!, filter: { _id: record.id as any }, upsert: true } })),
+          toWrite.map((record, index) => ({ replaceOne: { replacement: docs[index]!, filter: byId(record.id), upsert: true } })),
           session ? { session } : undefined,
         );
         if (!result.isOk()) throw new InternalError('Bulk write failed - result is not as expected');
@@ -393,7 +417,7 @@ export class ServerDbCollection<RecordType extends Record = Record> {
       // Runs while the records are still stored, so the hook can read what is about to be deleted.
       await runBeforeDeleteHook({ collection: this.#collection, recordIds, getStoredIds: async idsToCheck => (await this.get(idsToCheck)).ids() });
       const deleteRecords = async (session?: ClientSession) => {
-        const result = await collection.deleteMany({ _id: { $in: recordIds as any[] } }, session ? { session } : undefined);
+        const result = await collection.deleteMany(byIds(recordIds), session ? { session } : undefined);
         if (!result.acknowledged) throw new InternalError('Delete failed');
       };
       if (this.#config.disableAudit === true) return deleteRecords();
@@ -452,7 +476,7 @@ export class ServerDbCollection<RecordType extends Record = Record> {
       // Written only over the history that was read: same number of entries, same newest one.
       const unchanged = { $expr: { $and: [{ $eq: [{ $size: '$entries' }, entries.length] }, { $eq: [{ $max: '$entries.id' }, lastEntryId] }] } };
       const { matchedCount } = await auditCollection.replaceOne(
-        { _id: audit.id as any, ...unchanged },
+        { ...byId<MongoDocOf<ServerAuditOf<RecordType>>>(audit.id), ...unchanged },
         dbUtils.serialize(updatedAudit as unknown as RecordType) as MongoDocOf<ServerAuditOf<RecordType>>,
       );
       if (matchedCount === 0) return audit.id;
@@ -542,7 +566,9 @@ export class ServerDbCollection<RecordType extends Record = Record> {
           });
           const wtMs = Math.round(performance.now() - wtT0);
           if (wtMs >= 2_000 || txnAttempts > 1) {
-            this.#logger.warn('[sync] slow/retried upsert txn', { collection: this.#collection.name, recordId: record.id, attempts: txnAttempts, wtMs, writeRecMs: lastWriteRecordsMs, writeAudMs: lastWriteAuditMs });
+            this.#logger.warn('[sync] slow/retried upsert txn', {
+              collection: this.#collection.name, recordId: record.id, attempts: txnAttempts, wtMs, writeRecMs: lastWriteRecordsMs, writeAudMs: lastWriteAuditMs,
+            });
           }
         });
         const recordSyncMs = Math.round(performance.now() - recordSyncT0);
@@ -587,9 +613,9 @@ export class ServerDbCollection<RecordType extends Record = Record> {
           const wtT0 = performance.now();
           await session.withTransaction(async () => {
             txnAttempts += 1;
-            const doc = await liveCollection.findOne({ _id: id as any }, { session });
+            const doc = await liveCollection.findOne(byId(id), { session });
             const live = doc == null ? undefined : (dbUtils.deserialize(doc) as RecordType);
-            await liveCollection.deleteOne({ _id: id as any }, { session });
+            await liveCollection.deleteOne(byId(id), { session });
             if (audit) {
               await this.#writeAuditRecords([audit], session, {
                 deleteSnapshots: live != null ? { [id]: live } : undefined,
@@ -638,7 +664,7 @@ export class ServerDbCollection<RecordType extends Record = Record> {
         const attemptMs = Math.round(performance.now() - attemptT0);
         // Extract as much detail as possible — plain `err` serialises to `{}` for many
         // Mongo errors because the enumerable fields aren't the useful ones.
-        const errAny = err as any;
+        const errAny = err as MongoErrorFields | null | undefined;
         const errDetails = {
           name: errAny?.name,
           message: redactMongoErrorMessage(String(errAny?.message ?? err)),
@@ -689,7 +715,7 @@ export class ServerDbCollection<RecordType extends Record = Record> {
     // A field with no value means "missing" (null) and a broken operand matches nothing, as on the device. Said here
     // rather than left to the driver's own undefined handling, which the client's requests never reach (JSON drops the
     // key) and a driver option can change.
-    return toMongoFilterValue(normaliseFilterConditions(filters)) as any;
+    return toMongoFilterValue(normaliseFilterConditions(filters)) as Filter<MongoDocOf<RecordType>>;
   }
 
   /**
@@ -898,7 +924,7 @@ export class ServerDbCollection<RecordType extends Record = Record> {
     };
   }
 
-  async #enableChangeStreamPreAndPostImages(db: Db, collection: Collection<any>) {
+  async #enableChangeStreamPreAndPostImages(db: Db, collection: Pick<Collection, 'collectionName'>) {
     try {
       await db.command({ collMod: collection.collectionName, changeStreamPreAndPostImages: { enabled: true } });
     } catch (error) {
@@ -951,13 +977,13 @@ export class ServerDbCollection<RecordType extends Record = Record> {
    */
   async #isStoredAsIs(record: RecordType, audit: AnyAuditOf<RecordType> | undefined, session: ClientSession): Promise<boolean> {
     const collection = await this.#getCollection();
-    const stored = await collection.findOne({ _id: record.id as any }, { projection: { _meta: 1 }, session });
+    const stored = await collection.findOne(byId(record.id), { projection: { _meta: 1 }, session });
     const storedMeta = (stored as { _meta?: { hash?: string; lastAuditEntryId?: string } } | null)?._meta;
     if (storedMeta?.hash == null) return false;
     if (storedMeta.hash !== await hashRecord(dbUtils.deserialize(dbUtils.serialize(record)) as Record)) return false;
     if (audit == null) return true;
     const auditCollection = await this.#getAuditCollection();
-    const storedAudit = await auditCollection.findOne({ _id: record.id as any }, { projection: { 'entries.id': 1 }, session });
+    const storedAudit = await auditCollection.findOne(byId(record.id), { projection: { 'entries.id': 1 }, session });
     const storedEntryIds = new Set(((storedAudit as { entries?: { id: string }[] } | null)?.entries ?? []).map(({ id }) => id));
     const storedLastId = storedMeta.lastAuditEntryId ?? [...storedEntryIds].reduce((last, id) => (id > last ? id : last), '');
     // Only an entry that changes something can be a late change: an empty one from a device whose clock runs behind also
@@ -973,7 +999,7 @@ export class ServerDbCollection<RecordType extends Record = Record> {
   async #missesAStoredDelete(recordId: string, audit: AnyAuditOf<RecordType>, session: ClientSession): Promise<boolean> {
     if (this.#config.disableAudit === true) return false;
     const auditCollection = await this.#getAuditCollection();
-    const stored = await auditCollection.findOne({ _id: recordId as any }, { projection: { 'entries.id': 1, 'entries.type': 1 }, session });
+    const stored = await auditCollection.findOne(byId(recordId), { projection: { 'entries.id': 1, 'entries.type': 1 }, session });
     const storedEntries = (stored as { entries?: { id: string; type: AuditEntryType }[] } | null)?.entries ?? [];
     const storedDeleteIds = storedEntries.filter(({ type }) => type === AuditEntryType.Deleted).map(({ id }) => id);
     if (storedDeleteIds.length === 0) return false;
@@ -989,7 +1015,7 @@ export class ServerDbCollection<RecordType extends Record = Record> {
     const bwT0 = performance.now();
     const docs = await Promise.all(records.map(record => dbUtils.serializeWithMeta(record, lastAuditEntryIds?.get(record.id))));
     await collection.bulkWrite(
-      records.map((record, index) => ({ replaceOne: { replacement: docs[index]!, filter: { _id: record.id as any }, upsert: true } })),
+      records.map((record, index) => ({ replaceOne: { replacement: docs[index]!, filter: byId(record.id), upsert: true } })),
       session ? { session } : undefined,
     );
     const bwMs = Math.round(performance.now() - bwT0);
@@ -1019,7 +1045,7 @@ export class ServerDbCollection<RecordType extends Record = Record> {
         serverAudits.map(serverAudit => ({
           replaceOne: {
             replacement: dbUtils.serialize(serverAudit as unknown as RecordType) as MongoDocOf<ServerAuditOf<RecordType>>,
-            filter: { _id: serverAudit.id as any },
+            filter: byId(serverAudit.id),
             upsert: true,
           },
         })),
@@ -1031,12 +1057,13 @@ export class ServerDbCollection<RecordType extends Record = Record> {
       }
     } catch (error) {
       const bwMs = Math.round(performance.now() - bwT0);
+      const failure = error as MongoErrorFields | null | undefined;
       this.#logger.warn('[sync] writeAuditRecords failed', {
         collection: this.#collection.name, count: records.length, bulkWriteMs: bwMs,
-        error: (error as any)?.message ?? String(error),
-        code: (error as any)?.code,
-        codeName: (error as any)?.codeName,
-        errorLabels: (error as any)?.errorLabels,
+        error: failure?.message ?? String(error),
+        code: failure?.code,
+        codeName: failure?.codeName,
+        errorLabels: failure?.errorLabels,
       });
       // Inside a transaction the driver's own error is kept: its labels (TransientTransactionError, e.g. a collection's
       // catalog changing under a first write) are what lets `withTransaction` retry it.

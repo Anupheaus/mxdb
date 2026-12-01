@@ -49,6 +49,13 @@ interface ClientDispatcherProps {
   onTooLarge?(refusal: MXDBSyncTooLarge): void;
 }
 
+/** What the logging reads off a caught value, which may or may not be an `Error`. */
+interface ErrorLike {
+  message?: string;
+  stack?: string;
+  name?: string;
+}
+
 /** An emit that failed, with its records' states. */
 interface FailedEmit {
   error: unknown;
@@ -152,8 +159,8 @@ export class ClientDispatcher {
     this.#logger.info('[CD] starting');
     void this.#doStart().catch(err => {
       this.#logger.error('[CD] #doStart unhandled error', {
-        error: (err as any)?.message ?? String(err),
-        stack: (err as any)?.stack,
+        error: (err as ErrorLike | undefined)?.message ?? String(err),
+        stack: (err as ErrorLike | undefined)?.stack,
       });
     });
   }
@@ -298,7 +305,7 @@ export class ClientDispatcher {
       // is captured instead of surfacing as an unhandled promise rejection.
       void this.#timerTick().catch(err => {
         this.#logger.warn('[CD] #timerTick unhandled error', {
-          error: (err as any)?.message ?? String(err),
+          error: (err as ErrorLike | undefined)?.message ?? String(err),
         });
       });
     }, delayMs);
@@ -514,9 +521,9 @@ export class ClientDispatcher {
 
   /** A timer dispatch that failed: signs out on an authentication error (returns true), else backs the records off. */
   #handleTimerDispatchFailure(err: unknown, failedStates: MXDBRecordStates, epoch: number): boolean {
-    const msg = (err as any)?.message ?? String(err);
-    const stack = (err as any)?.stack;
-    const name = (err as any)?.name;
+    const msg = (err as ErrorLike | undefined)?.message ?? String(err);
+    const stack = (err as ErrorLike | undefined)?.stack;
+    const name = (err as ErrorLike | undefined)?.name;
     if (err instanceof AuthenticationError) {
       this.#logger.warn('[CD] timer dispatch failed: Unauthorized — signing out', { error: msg });
       this.stop();

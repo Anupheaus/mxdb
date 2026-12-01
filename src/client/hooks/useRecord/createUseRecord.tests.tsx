@@ -1,10 +1,26 @@
 // @vitest-environment jsdom
 import '@anupheaus/common';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { Record } from '@anupheaus/common';
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { useRecord as useMXDBRecord } from '../../useRecord';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createUseRecord } from './createUseRecord';
+import type { MXDBCollection } from '../../../common';
+
+interface Order extends Record {
+  name: string;
+  status?: string;
+}
+
+/** The orders collection; only its name is read (the hooks it reaches are mocked). */
+const ordersCollection = (): MXDBCollection<Order> => ({ name: 'orders', type: {} as Order });
+
+type MXDBRecordState = ReturnType<typeof useMXDBRecord>;
+
+/** What the mocked useMXDBRecord returns: a partial fake (no error). */
+const recordState = (state: { record: Order | undefined; isLoading: boolean; upsert: unknown; remove: unknown }) =>
+  state as unknown as MXDBRecordState;
 
 const mockUseGet = vi.fn();
 const mockUseGetAll = vi.fn();
@@ -62,7 +78,7 @@ function renderHook<T>(useHook: () => T): { result: { current: T }; unmount: () 
 }
 
 describe('createUseRecord (client)', () => {
-  const collection = { name: 'orders', type: {} as any };
+  const collection = ordersCollection();
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -110,8 +126,8 @@ describe('createUseRecord (client)', () => {
       hydrateRecord: r => r ?? { id: '', name: '' },
       extensions: { getDefault: staticHelper },
     });
-    expect(typeof (useOrder as any).getDefault).toBe('function');
-    (useOrder as any).getDefault();
+    expect(typeof useOrder.getDefault).toBe('function');
+    useOrder.getDefault();
     expect(staticHelper).toHaveBeenCalled();
   });
 
@@ -122,7 +138,7 @@ describe('createUseRecord (client)', () => {
     });
     const { result, unmount: u } = renderHook(() => useOrder(undefined));
     unmount = u;
-    expect((result.current as any).isSpecial).toBe(true);
+    expect(result.current.isSpecial).toBe(true);
   });
 
   // ─── Static get hook ─────────────────────────────────────────────────────
@@ -185,7 +201,7 @@ describe('createUseRecord (client)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    const { result, unmount: u } = renderHook(() => useOrder.find({ status: 'active' } as any));
+    const { result, unmount: u } = renderHook(() => useOrder.find({ status: 'active' }));
     unmount = u;
     expect(result.current.order).toEqual({ id: '1', status: 'active' });
   });
@@ -194,7 +210,7 @@ describe('createUseRecord (client)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    renderHook(() => useOrder.find({ status: 'active' } as any));
+    renderHook(() => useOrder.find({ status: 'active' }));
     expect(mockUseQuery).toHaveBeenCalledWith({ filters: { status: 'active' } });
   });
 
@@ -203,7 +219,7 @@ describe('createUseRecord (client)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    const { result, unmount: u } = renderHook(() => useOrder.find({ status: 'gone' } as any));
+    const { result, unmount: u } = renderHook(() => useOrder.find({ status: 'gone' }));
     unmount = u;
     expect(result.current.order).toBeUndefined();
   });
@@ -226,7 +242,7 @@ describe('createUseRecord (client)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    renderHook(() => useOrder.query({ filters: { status: 'active' } as any }));
+    renderHook(() => useOrder.query({ filters: { status: 'active' } }));
     expect(mockUseQuery).toHaveBeenCalledWith({ filters: { status: 'active' } });
   });
 
@@ -237,7 +253,7 @@ describe('createUseRecord (client)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    const { result, unmount: u } = renderHook(() => useOrder.distinct('status' as any));
+    const { result, unmount: u } = renderHook(() => useOrder.distinct('status'));
     unmount = u;
     expect(result.current.values).toEqual(['pending', 'active']);
     expect(result.current.isLoadingOrder).toBe(false);
@@ -247,13 +263,13 @@ describe('createUseRecord (client)', () => {
     const useOrder = createUseRecord('order', collection, {
       hydrateRecord: r => r ?? { id: '', name: '' },
     });
-    renderHook(() => useOrder.distinct('status' as any));
+    renderHook(() => useOrder.distinct('status'));
     expect(mockUseDistinct).toHaveBeenCalledWith('status');
   });
 });
 
 describe('createUseRecord (client) — autoSave', () => {
-  const collection = { name: 'orders', type: {} as any };
+  const collection = ordersCollection();
   const mockedUseMXDBRecord = vi.mocked(useMXDBRecord);
   let unmount: (() => void) | undefined;
 
@@ -275,7 +291,7 @@ describe('createUseRecord (client) — autoSave', () => {
 
   it('does NOT upsert while the record is still loading (wipe guard)', async () => {
     const upsert = vi.fn();
-    mockedUseMXDBRecord.mockReturnValue({ record: undefined, isLoading: true, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: undefined, isLoading: true, upsert, remove: vi.fn() }));
     const useOrder = makeHook();
     const { result, unmount: u } = renderHook(() => useOrder('id-1', true));
     unmount = u;
@@ -288,7 +304,7 @@ describe('createUseRecord (client) — autoSave', () => {
 
   it('does NOT upsert a queued record on unmount while still loading', async () => {
     const upsert = vi.fn();
-    mockedUseMXDBRecord.mockReturnValue({ record: undefined, isLoading: true, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: undefined, isLoading: true, upsert, remove: vi.fn() }));
     const useOrder = makeHook();
     const { result, unmount: u } = renderHook(() => useOrder('id-1', true));
 
@@ -301,7 +317,7 @@ describe('createUseRecord (client) — autoSave', () => {
 
   it('upserts once settled, after the default debounce', async () => {
     const upsert = vi.fn();
-    mockedUseMXDBRecord.mockReturnValue({ record: { id: 'id-1', name: 'real' }, isLoading: false, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: { id: 'id-1', name: 'real' }, isLoading: false, upsert, remove: vi.fn() }));
     const useOrder = makeHook();
     const { result, unmount: u } = renderHook(() => useOrder('id-1', true));
     unmount = u;
@@ -315,7 +331,7 @@ describe('createUseRecord (client) — autoSave', () => {
 
   it('withConfig honours a custom debounce', async () => {
     const upsert = vi.fn();
-    mockedUseMXDBRecord.mockReturnValue({ record: { id: 'id-1', name: 'real' }, isLoading: false, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: { id: 'id-1', name: 'real' }, isLoading: false, upsert, remove: vi.fn() }));
     const useOrder = makeHook();
     const { result, unmount: u } = renderHook(() => useOrder('id-1', true));
     unmount = u;
@@ -329,7 +345,7 @@ describe('createUseRecord (client) — autoSave', () => {
 
   it('explicit upsert throws when persisting the still-loading record (by id)', async () => {
     const upsert = vi.fn();
-    mockedUseMXDBRecord.mockReturnValue({ record: undefined, isLoading: true, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: undefined, isLoading: true, upsert, remove: vi.fn() }));
     const useOrder = makeHook();
     const { result, unmount: u } = renderHook(() => useOrder('id-1', true));
     unmount = u;
@@ -340,7 +356,7 @@ describe('createUseRecord (client) — autoSave', () => {
 
   it('explicit upsert allows a DIFFERENT record while this one is still loading', async () => {
     const upsert = vi.fn();
-    mockedUseMXDBRecord.mockReturnValue({ record: undefined, isLoading: true, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: undefined, isLoading: true, upsert, remove: vi.fn() }));
     const useOrder = makeHook();
     const { result, unmount: u } = renderHook(() => useOrder('id-1', true));
     unmount = u;
@@ -352,7 +368,7 @@ describe('createUseRecord (client) — autoSave', () => {
 
   it('explicit upsert persists once the record has settled', async () => {
     const upsert = vi.fn();
-    mockedUseMXDBRecord.mockReturnValue({ record: { id: 'id-1', name: 'real' }, isLoading: false, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: { id: 'id-1', name: 'real' }, isLoading: false, upsert, remove: vi.fn() }));
     const useOrder = makeHook();
     const { result, unmount: u } = renderHook(() => useOrder('id-1', true));
     unmount = u;
@@ -367,10 +383,10 @@ describe('createUseRecord (client) — autoSave', () => {
   function renderWithId(initialId: string) {
     const container = document.createElement('div');
     document.body.appendChild(container);
-    const result = { current: undefined as any };
+    const useOrder = makeHook();
+    const result = { current: undefined as unknown as ReturnType<typeof useOrder> };
     let root: Root;
     let id = initialId;
-    const useOrder = makeHook();
     function Probe() { result.current = useOrder(id, true); return null; }
     act(() => { root = createRoot(container); root.render(<Probe />); });
     return {
@@ -383,11 +399,11 @@ describe('createUseRecord (client) — autoSave', () => {
   it('does NOT upsert when the id changes to a still-loading record (re-arms wipe guard)', async () => {
     const upsert = vi.fn();
     // Phase 1: placeholder id settles as a new record (not loading, no stored record).
-    mockedUseMXDBRecord.mockReturnValue({ record: undefined, isLoading: false, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: undefined, isLoading: false, upsert, remove: vi.fn() }));
     const h = renderWithId('placeholder-id');
 
     // Phase 2: id flips to the real record, which is still loading from the store.
-    mockedUseMXDBRecord.mockReturnValue({ record: undefined, isLoading: true, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: undefined, isLoading: true, upsert, remove: vi.fn() }));
     h.rerenderWithId('real-id');
 
     // A child field / flush schedules an autosave of the empty placeholder for the real id.
@@ -400,10 +416,10 @@ describe('createUseRecord (client) — autoSave', () => {
 
   it('explicit upsert throws when the id changes to a still-loading record', async () => {
     const upsert = vi.fn();
-    mockedUseMXDBRecord.mockReturnValue({ record: undefined, isLoading: false, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: undefined, isLoading: false, upsert, remove: vi.fn() }));
     const h = renderWithId('placeholder-id');
 
-    mockedUseMXDBRecord.mockReturnValue({ record: undefined, isLoading: true, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: undefined, isLoading: true, upsert, remove: vi.fn() }));
     h.rerenderWithId('real-id');
 
     await expect(h.result.current.upsertOrder({ id: 'real-id', name: '' })).rejects.toThrow();
@@ -413,14 +429,14 @@ describe('createUseRecord (client) — autoSave', () => {
 
   it('autosaves normally once the newly-targeted record has settled', async () => {
     const upsert = vi.fn();
-    mockedUseMXDBRecord.mockReturnValue({ record: undefined, isLoading: false, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: undefined, isLoading: false, upsert, remove: vi.fn() }));
     const h = renderWithId('placeholder-id');
 
-    mockedUseMXDBRecord.mockReturnValue({ record: undefined, isLoading: true, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: undefined, isLoading: true, upsert, remove: vi.fn() }));
     h.rerenderWithId('real-id');
 
     // real-id finishes loading
-    mockedUseMXDBRecord.mockReturnValue({ record: { id: 'real-id', name: 'real' }, isLoading: false, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: { id: 'real-id', name: 'real' }, isLoading: false, upsert, remove: vi.fn() }));
     h.rerenderWithId('real-id');
 
     act(() => { h.result.current.autoSaveOrder({ id: 'real-id', name: 'edited' }); });
@@ -432,18 +448,19 @@ describe('createUseRecord (client) — autoSave', () => {
 });
 
 describe('createUseRecord (client) — autoSave when the save fails', () => {
-  const collection = { name: 'orders', type: {} as any };
+  const collection = ordersCollection();
   const mockedUseMXDBRecord = vi.mocked(useMXDBRecord);
   const unhandled: unknown[] = [];
   const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
   let unmount: (() => void) | undefined;
+  let consoleError: MockInstance<typeof console.error>;
 
   beforeEach(() => {
     // Real setImmediate so Node can report unhandled rejections between steps.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     unhandled.length = 0;
     process.on('unhandledRejection', onUnhandled);
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
   afterEach(() => {
     unmount?.();
@@ -455,7 +472,7 @@ describe('createUseRecord (client) — autoSave when the save fails', () => {
   });
 
   function renderSettled(upsert: ReturnType<typeof vi.fn>) {
-    mockedUseMXDBRecord.mockReturnValue({ record: { id: 'id-1', name: 'real' }, isLoading: false, upsert, remove: vi.fn() } as any);
+    mockedUseMXDBRecord.mockReturnValue(recordState({ record: { id: 'id-1', name: 'real' }, isLoading: false, upsert, remove: vi.fn() }));
     const useOrder = createUseRecord('order', collection, { hydrateRecord: r => r ?? { id: 'id-1', name: '' } });
     return renderHook(() => useOrder('id-1', true));
   }
@@ -512,6 +529,6 @@ describe('createUseRecord (client) — autoSave when the save fails', () => {
     act(() => { result.current.autoSaveOrder.withConfig({ debounceMS: 100 })({ id: 'id-1', name: 'edited' }); });
     await act(async () => { vi.advanceTimersByTime(100); });
 
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('orders'), expect.objectContaining({ message: 'disk full' }));
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('orders'), expect.objectContaining({ message: 'disk full' }));
   });
 });

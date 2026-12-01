@@ -55,11 +55,13 @@ export function createUseRecord<
   { hydrateRecord, helpers, extensions }: CreateUseRecordOptions<Name, RecordTypeOfCollection<Collection>, Args, HelperResults, Extensions>,
 ) {
   type T = RecordTypeOfCollection<Collection>;
+  // `Collection` is only known to be some MXDBCollection; name its record type so useCollection returns typed records.
+  const typedCollection = collection as MXDBCollection<T>;
   const pascalName = name.toVariableName('pascal');
   const camelName = name.toVariableName();
 
   async function useRecord(id: string | undefined, ...args: Args): Promise<ServerUseRecord<Name, T, HelperResults>> {
-    const { get, upsert, remove } = useCollection(collection);
+    const { get, upsert, remove } = useCollection(typedCollection);
     const loadedRecord = id != null ? await get(id) : undefined;
     const hydratedRecord = hydrateRecord(loadedRecord, ...args);
     const record = id != null && hydratedRecord != null
@@ -75,7 +77,7 @@ export function createUseRecord<
 
     const baseResult = {
       [camelName]: record,
-      [`upsert${pascalName}`]: (record: T) => upsert(record),
+      [`upsert${pascalName}`]: (recordToUpsert: T) => upsert(recordToUpsert),
       [`remove${pascalName}`]: removeFn,
       [`isNew${pascalName}`]: isNew,
     } as ServerUseRecord<Name, T>;
@@ -88,45 +90,48 @@ export function createUseRecord<
   async function staticGet(id: string): Promise<T | undefined>;
   async function staticGet(ids: string[]): Promise<T[]>;
   async function staticGet(idOrIds: string | string[]): Promise<T | undefined | T[]> {
-    const { get } = useCollection(collection);
-    return get(idOrIds as any);
+    const { get } = useCollection(typedCollection);
+    // Branch so each call matches one of `get`'s overloads.
+    return Array.isArray(idOrIds) ? get(idOrIds) : get(idOrIds);
   }
 
   async function staticGetAll(): Promise<T[]> {
-    const { getAll } = useCollection(collection);
+    const { getAll } = useCollection(typedCollection);
     return getAll();
   }
 
   async function staticFind(filters: DataFilters<T>): Promise<T | undefined> {
-    const { find } = useCollection(collection);
+    const { find } = useCollection(typedCollection);
     return find(filters);
   }
 
   async function staticQuery(props?: QueryProps<T>): Promise<T[]> {
-    const { query } = useCollection(collection);
+    const { query } = useCollection(typedCollection);
     const { data } = await query(props ?? {});
     return data;
   }
 
   async function staticDistinct<K extends keyof T>(field: K, props?: { filters?: DataFilters<T> }): Promise<T[K][]> {
-    const { distinct } = useCollection(collection);
+    const { distinct } = useCollection(typedCollection);
     const records = await distinct({ field, ...props });
     return records.map(r => r[field]);
   }
 
-  (useRecord as any).get = staticGet;
-  (useRecord as any).getAll = staticGetAll;
-  (useRecord as any).find = staticFind;
-  (useRecord as any).query = staticQuery;
-  (useRecord as any).distinct = staticDistinct;
+  // The hook is a function carrying its static helpers and extensions as properties, attached below.
+  const hook = useRecord as typeof useRecord & { [key: string]: unknown; };
+  hook.get = staticGet;
+  hook.getAll = staticGetAll;
+  hook.find = staticFind;
+  hook.query = staticQuery;
+  hook.distinct = staticDistinct;
 
   if (is.plainObject(extensions)) {
     Object.entries(extensions).forEach(([key, fn]) => {
-      (useRecord as any)[key] = fn;
+      hook[key] = fn;
     });
   }
 
-  return useRecord as UseRecordHook<Name, T, Args, HelperResults, Extensions>;
+  return hook as UseRecordHook<Name, T, Args, HelperResults, Extensions>;
 }
 
 export type CreateUseRecord<

@@ -15,6 +15,7 @@
  */
 
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
+import type { BindableValue } from '@sqlite.org/sqlite-wasm';
 import { ulid } from 'ulidx';
 import type {
   WorkerRequest,
@@ -49,6 +50,7 @@ const ports = new Map<string, PortEntry>();
 // restart) — that would explain a cross-instance lock conflict. A single id points to an in-instance
 // close→reopen race instead.
 const WORKER_INSTANCE_ID = ulid(); // [LOCK-DIAG]
+// eslint-disable-next-line no-console -- [LOCK-DIAG] lock diagnostics; the worker has no Logger, so the worker console is its log
 console.warn('[LOCK-DIAG] SharedWorker instance booted', { t: Date.now(), workerInstance: WORKER_INSTANCE_ID }); // [LOCK-DIAG]
 
 // Per-database encryption state
@@ -86,6 +88,15 @@ const flushScheduler = createEncryptedFlushScheduler({
 });
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/** The Emscripten module options init accepts at runtime, which its published type leaves out. */
+type InitWithOptions = (options: { print(): void; printErr(): void }) => Promise<Sqlite3>;
+
+/** A request whose type no case handles — only a malformed message at runtime. */
+type UnknownRequest = { correlationId?: string; type?: unknown };
+
+/** Request parameters arrive untyped; SQLite binds them as given. */
+const toBinding = (params: unknown[] | undefined) => (params ?? []) as BindableValue[];
 
 function logWalProblem(message: string, meta: Record<string, unknown>): void {
   // eslint-disable-next-line no-console -- the worker has no Logger (it cannot reach the app's); the worker console is its log
@@ -139,7 +150,10 @@ async function openDatabase(
 ) {
   try {
     // [LOCK-DIAG] Entry snapshot: which instance, requested db, and current open state.
-    console.warn('[LOCK-DIAG] handleOpen ENTER', { t: Date.now(), workerInstance: WORKER_INSTANCE_ID, dbName, currentlyOpenDbName: openDbName, dbIsNull: db == null, lockHeld: lockRef.release != null }); // [LOCK-DIAG]
+    // eslint-disable-next-line no-console -- [LOCK-DIAG] lock diagnostics; the worker has no Logger, so the worker console is its log
+    console.warn('[LOCK-DIAG] handleOpen ENTER', {
+      t: Date.now(), workerInstance: WORKER_INSTANCE_ID, dbName, currentlyOpenDbName: openDbName, dbIsNull: db == null, lockHeld: lockRef.release != null,
+    }); // [LOCK-DIAG]
     const acquired = await acquireDbLock(dbName, lockRef);
     if (!acquired) {
       replyErrorOn(port, correlationId, new Error(`Database "${dbName}" is already open in another context.`));
@@ -147,7 +161,7 @@ async function openDatabase(
     }
 
     if (!sqlite3) {
-      sqlite3 = await (sqlite3InitModule as any)({
+      sqlite3 = await (sqlite3InitModule as unknown as InitWithOptions)({
         print: () => { /* suppress */ },
         printErr: () => { /* suppress */ },
       });
@@ -158,7 +172,7 @@ async function openDatabase(
     // in flight from another tab throws "Database not open". Just idempotently ensure the
     // requested tables exist (CREATE TABLE IF NOT EXISTS) and reply success.
     if (db && openDbName === dbName) {
-      (db as any).transaction((tx: any) => {
+      db.transaction(tx => {
         for (const sql of statements) tx.exec(sql);
       });
       replyOn(port, correlationId, null);
@@ -194,7 +208,7 @@ async function openDatabase(
 
     registerRegexp(sqlite3!, nextDb);
 
-    (nextDb as any).transaction((tx: any) => {
+    nextDb.transaction(tx => {
       for (const sql of statements) {
         tx.exec(sql);
       }
@@ -230,7 +244,7 @@ async function handleExec(
 ) {
   try {
     if (!db || !sqlite3) throw new Error('Database not open');
-    db.exec({ sql, bind: (params ?? []) as any });
+    db.exec({ sql, bind: toBinding(params) });
     // Logged in the same synchronous step as the write, and answered only once it is durable.
     const durable = wal?.append([{ sql, params }]);
     if (cryptoKey) flushScheduler.markDirty();
@@ -251,9 +265,9 @@ async function handleExecBatch(
 ) {
   try {
     if (!db || !sqlite3) throw new Error('Database not open');
-    (db as any).transaction((tx: any) => {
+    db.transaction(tx => {
       for (const { sql, params } of statements) {
-        tx.exec({ sql, bind: (params ?? []) as any });
+        tx.exec({ sql, bind: toBinding(params) });
       }
     });
     // Logged in the same synchronous step as the write, and answered only once it is durable.
@@ -278,7 +292,7 @@ function handleQuery(
     const rows: Record<string, unknown>[] = [];
     db.exec({
       sql,
-      bind: (params ?? []) as any,
+      bind: toBinding(params),
       rowMode: 'object',
       callback: (row: Record<string, unknown>) => { rows.push(row); },
     });
@@ -299,7 +313,7 @@ function handleQueryMulti(
       const rows: Record<string, unknown>[] = [];
       db!.exec({
         sql,
-        bind: (params ?? []) as any,
+        bind: toBinding(params),
         rowMode: 'object',
         callback: (row: Record<string, unknown>) => { rows.push(row); },
       });
@@ -322,6 +336,7 @@ async function handleFlush(port: MessagePort, correlationId: string) {
 
 async function handleClose(port: MessagePort, correlationId: string) {
   try {
+    // eslint-disable-next-line no-console -- [LOCK-DIAG] lock diagnostics; the worker has no Logger, so the worker console is its log
     console.warn('[LOCK-DIAG] handleClose ENTER', { t: Date.now(), workerInstance: WORKER_INSTANCE_ID, openDbName, dbIsNull: db == null }); // [LOCK-DIAG]
     await flushScheduler.flushNow();
     flushScheduler.reset();
@@ -384,7 +399,8 @@ function dispatchMessage(port: MessagePort, senderPortId: string, data: WorkerRe
       replyOn(port, data.correlationId, null);
       break;
     default:
-      replyErrorOn(port, (data as any).correlationId ?? '', `Unknown message type: ${(data as any).type}`);
+      // Unreachable by type (data is never here); a malformed message at runtime is still answered.
+      replyErrorOn(port, (data as UnknownRequest).correlationId ?? '', `Unknown message type: ${(data as UnknownRequest).type}`);
   }
 }
 

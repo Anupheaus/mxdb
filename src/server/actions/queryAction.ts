@@ -14,7 +14,7 @@ export async function handleQuery(params: { collectionName: string;[key: string]
 
   const queryRequest = await gateRequest(request as QueryProps<Record>);
 
-  const { data: records, total } = await dbCollection.query(queryRequest as any);
+  const { data: records, total } = await dbCollection.query(queryRequest);
   if (records.length === 0) return [];
 
   await s2c.pushActive(collectionName, records);

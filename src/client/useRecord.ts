@@ -8,7 +8,10 @@ import { ConflictResolutionContext } from './providers';
 
 export function useRecord<Collection extends MXDBCollection<Record>>(recordOrId: RecordTypeOfCollection<Collection> | string | undefined, collection: Collection) {
   const { onConflictResolution } = useContext(ConflictResolutionContext);
-  const { useGet, upsert, remove } = useCollection<RecordTypeOfCollection<Collection>>(collection as any);
+  // TS cannot relate a generic Collection to the collection of its own record type, though it always is one.
+  const { useGet, upsert, remove } = useCollection<RecordTypeOfCollection<Collection>>(
+    collection as unknown as MXDBCollection<RecordTypeOfCollection<Collection>>,
+  );
 
   const id = is.string(recordOrId) ? recordOrId : is.plainObject<RecordTypeOfCollection<Collection>>(recordOrId) ? recordOrId.id : undefined;
   const { record: dbRecord, isLoading, error } = useGet(id);

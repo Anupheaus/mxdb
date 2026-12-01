@@ -3,6 +3,8 @@ import type { Logger } from '@anupheaus/common';
 import {
   ServerDispatcher,
   SyncPausedError,
+  type MXDBActiveRecordCursor,
+  type MXDBDeletedRecordCursor,
   type MXDBRecordCursors,
   type ServerDispatcherFilter,
 } from '.';
@@ -16,7 +18,7 @@ const mockLogger = {
 } as unknown as Logger;
 
 function makeActiveCursor(id: string, hash: string, lastAuditEntryId: string) {
-  return { record: { id }, lastAuditEntryId, hash } as any;
+  return { record: { id }, lastAuditEntryId, hash } as MXDBActiveRecordCursor;
 }
 
 function makeDeletedCursor(recordId: string, lastAuditEntryId: string) {
@@ -197,7 +199,7 @@ describe('ServerDispatcher', () => {
       const arg = onDispatch.mock.calls[0]![0] as MXDBRecordCursors;
       const rec = arg[0]?.records[0];
       expect('recordId' in rec!).toBe(true);
-      expect((rec as any).recordId).toBe('r1');
+      expect((rec as MXDBDeletedRecordCursor).recordId).toBe('r1');
     });
 
     it('successful delete removes from filter and adds to deletedRecordIds', async () => {
@@ -301,7 +303,7 @@ describe('ServerDispatcher', () => {
       expect(onDispatch).toHaveBeenCalledOnce();
       const arg = onDispatch.mock.calls[0]![0] as MXDBRecordCursors;
       expect(arg[0]!.records).toHaveLength(1);
-      expect((arg[0]!.records[0]! as any).recordId).toBe('unknown-r');
+      expect((arg[0]!.records[0]! as MXDBDeletedRecordCursor).recordId).toBe('unknown-r');
     });
 
     it('change-stream delete (addToFilter=false) for unknown record still records tombstone', async () => {
@@ -380,7 +382,7 @@ describe('ServerDispatcher', () => {
       expect(onDispatch).toHaveBeenCalledOnce();
       const arg = onDispatch.mock.calls[0]![0] as MXDBRecordCursors;
       expect(arg[0]!.records).toHaveLength(1);
-      expect((arg[0]!.records[0]! as any).recordId).toBe('r1');
+      expect((arg[0]!.records[0]! as MXDBDeletedRecordCursor).recordId).toBe('r1');
     });
 
     it('does NOT clear tombstone when client reports deleted record via updateFilter', async () => {

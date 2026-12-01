@@ -64,8 +64,8 @@ class FakeMongoClient extends EventEmitter {
     if (outcome !== 'ok') throw outcome;
     return this;
   });
-  db = (name: string) => { this.dbNames.push(name); return fakeMongo.db; };
   close = vi.fn(async (_force?: boolean) => { /* closed */ });
+  db = (name: string) => { this.dbNames.push(name); return fakeMongo.db; };
 }
 
 vi.mock('mongodb', () => ({ MongoClient: class { constructor(url: string) { return new FakeMongoClient(url); } } }));

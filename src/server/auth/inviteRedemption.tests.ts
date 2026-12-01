@@ -215,7 +215,9 @@ describe('invite redemption through nexus, with an invite lifetime', () => {
     const replies = [
       // With a valid installation id, so each refusal is the operator's, not a missing installation id's (sc-645).
       await call('POST', 'webauthn/reauth', { credential: { id: operator, rawId: 'x', type: 'public-key', response: {} }, deviceDetails, installationId: installationFor('attacker') }),
-      await call('POST', 'webauthn/register', { registrationToken: operator, credential: passkeyFor('attacker').register(new TextEncoder().encode('x')), deviceDetails, installationId: installationFor('attacker') }),
+      await call('POST', 'webauthn/register', {
+        registrationToken: operator, credential: passkeyFor('attacker').register(new TextEncoder().encode('x')), deviceDetails, installationId: installationFor('attacker'),
+      }),
       await call('GET', 'webauthn/invite?requestId[$ne]=x'),
     ];
     const pending = await stored(pendingId);

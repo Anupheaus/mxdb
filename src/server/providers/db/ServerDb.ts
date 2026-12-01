@@ -72,7 +72,7 @@ export class ServerDb {
 
   #mongoDbName: string;
   #client: MongoClient;
-  #collections: Map<string, ServerDbCollection<any>>;
+  #collections: Map<string, ServerDbCollection>;
   #logger: Logger;
   /** The logger ambient when this database was built, provided to the onAfter hooks (which run on an empty context). */
   #hookLogger: Logger | undefined;
@@ -164,7 +164,7 @@ export class ServerDb {
     // otherwise hold the client open and inflate `client.close()` latency.
     try { await this.#changeStream?.close(); } catch { /* already closing */ }
     try { await this.#client.close(true); } catch (error) {
-      this.#logger.warn('[ServerDb] close — MongoClient.close threw', { error: String((error as any)?.message ?? error) });
+      this.#logger.warn('[ServerDb] close — MongoClient.close threw', { error: String((error as { message?: unknown } | null | undefined)?.message ?? error) });
     }
     this.#logger.info(`[ServerDb] close.done abortedSessions=${sessionCount}`);
   }
@@ -281,7 +281,13 @@ export class ServerDb {
         return new Set(collectionNames);
       })();
     };
-    return new Map(collections.map(collection => [collection.name, new ServerDbCollection({ getDb: () => this.#db, collectionNames: getCollectionNames(), collection, logger: this.#logger, registerSession: (session: ClientSession) => this.registerSession(session) })]));
+    return new Map(collections.map(collection => [collection.name, new ServerDbCollection({
+      getDb: () => this.#db,
+      collectionNames: getCollectionNames(),
+      collection,
+      logger: this.#logger,
+      registerSession: (session: ClientSession) => this.registerSession(session),
+    })]));
   }
 
   async #runExtensionHooksAfterChange(event: ServerDbChangeEvent) {
@@ -355,7 +361,7 @@ export class ServerDb {
     // not an expected transient one is an error: change notifications to clients have stopped.
     changeStream.on('error', err => {
       const level = classifyMongoFailure(err as MongoFailureLike);
-      this.#logger[level]('[ServerDb] changeStream error', { error: String((err as any)?.message ?? err) });
+      this.#logger[level]('[ServerDb] changeStream error', { error: String((err as { message?: unknown } | null | undefined)?.message ?? err) });
     });
     changeStream.on('close', () => {
       if (this.#isClosing) { this.#logger.info('[ServerDb] changeStream closed'); return; }

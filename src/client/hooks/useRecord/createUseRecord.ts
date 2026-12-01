@@ -107,7 +107,7 @@ export function createUseRecord<
   function useRecord(...allArgs: unknown[]): UseRecord<Name, T, HelperResults> {
     const [recordOrId, createNew, ...args] = allArgs;
     const { record: loadedRecord, isLoading: isLoadingRecord, upsert: upsertRecord, remove: removeRecord } =
-      useMXDBRecord(recordOrId as any, collection);
+      useMXDBRecord(recordOrId as T | string | undefined, collection);
     const lastRecordOrIdRef = useRef(recordOrId);
     const isNewRef = useRef(false);
 
@@ -275,15 +275,17 @@ export function createUseRecord<
     } as UseStaticDistinct<Name, T, K>;
   }
 
-  (useRecord as any).get = useRecordGet;
-  (useRecord as any).getAll = useRecordGetAll;
-  (useRecord as any).find = useRecordFind;
-  (useRecord as any).query = useRecordQuery;
-  (useRecord as any).distinct = useRecordDistinct;
+  Object.assign(useRecord, {
+    get: useRecordGet,
+    getAll: useRecordGetAll,
+    find: useRecordFind,
+    query: useRecordQuery,
+    distinct: useRecordDistinct,
+  });
 
   if (is.plainObject(extensions)) {
     Object.entries(extensions).forEach(([key, fn]) => {
-      (useRecord as any)[key] = fn;
+      Object.assign(useRecord, { [key]: fn });
     });
   }
 

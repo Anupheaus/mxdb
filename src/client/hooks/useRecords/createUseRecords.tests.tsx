@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
 import '@anupheaus/common';
+import type { Record } from '@anupheaus/common';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createUseRecords } from './createUseRecords';
+import type { MXDBCollection } from '../../../common';
+
+interface Order extends Record {
+  name?: string;
+  status?: string;
+}
 
 const mockUpsert = vi.fn();
 const mockRemove = vi.fn();
@@ -60,7 +67,7 @@ function renderHook<T>(useHook: () => T): { result: { current: T }; unmount: () 
 }
 
 describe('createUseRecords (client)', () => {
-  const collection = { name: 'orders', type: {} as any };
+  const collection: MXDBCollection<Order> = { name: 'orders', type: {} as Order };
 
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -94,9 +101,9 @@ describe('createUseRecords (client)', () => {
     const useOrders = createUseRecords('orders', collection);
     const { result, unmount: u } = renderHook(() => useOrders());
     unmount = u;
-    result.current.upsertOrders({ id: 'r1' } as any);
+    result.current.upsertOrders({ id: 'r1' });
     expect(mockUpsert).toHaveBeenCalledWith({ id: 'r1' });
-    result.current.removeOrders([{ id: 'r1' }] as any);
+    result.current.removeOrders([{ id: 'r1' }]);
     expect(mockRemove).toHaveBeenCalledWith([{ id: 'r1' }]);
   });
 
@@ -132,7 +139,7 @@ describe('createUseRecords (client)', () => {
 
   it('query hook with record objects builds $in filter from their ids', () => {
     const useOrders = createUseRecords('orders', collection);
-    renderHook(() => useOrders.query([{ id: '1' } as any, { id: '2' } as any]));
+    renderHook(() => useOrders.query([{ id: '1' }, { id: '2' }]));
     expect(mockUseQuery).toHaveBeenCalledWith(
       expect.objectContaining({ filters: { id: { $in: ['1', '2'] } } }),
     );
@@ -140,7 +147,7 @@ describe('createUseRecords (client)', () => {
 
   it('query hook with string ids builds $in filter', () => {
     const useOrders = createUseRecords('orders', collection);
-    renderHook(() => useOrders.query([{ id: '1' } as any, '2']));
+    renderHook(() => useOrders.query([{ id: '1' }, '2']));
     expect(mockUseQuery).toHaveBeenCalledWith(
       expect.objectContaining({ filters: { id: { $in: ['1', '2'] } } }),
     );
@@ -158,7 +165,7 @@ describe('createUseRecords (client)', () => {
 
   it('query hook with QueryProps passes them through', () => {
     const useOrders = createUseRecords('orders', collection);
-    renderHook(() => useOrders.query({ filters: { status: 'active' } as any }));
+    renderHook(() => useOrders.query({ filters: { status: 'active' } }));
     expect(mockUseQuery).toHaveBeenCalledWith({ filters: { status: 'active' } });
   });
 
@@ -224,21 +231,21 @@ describe('createUseRecords (client)', () => {
   it('find static hook returns first matching record', () => {
     mockUseQuery.mockReturnValue({ records: [{ id: '1', status: 'active' }], isLoading: false, total: 1 });
     const useOrders = createUseRecords('orders', collection);
-    const { result, unmount: u } = renderHook(() => useOrders.find({ status: 'active' } as any));
+    const { result, unmount: u } = renderHook(() => useOrders.find({ status: 'active' }));
     unmount = u;
     expect(result.current.orders).toEqual({ id: '1', status: 'active' });
   });
 
   it('find static hook passes filters to useQuery', () => {
     const useOrders = createUseRecords('orders', collection);
-    renderHook(() => useOrders.find({ status: 'active' } as any));
+    renderHook(() => useOrders.find({ status: 'active' }));
     expect(mockUseQuery).toHaveBeenCalledWith({ filters: { status: 'active' } });
   });
 
   it('find static hook returns undefined when no records match', () => {
     mockUseQuery.mockReturnValue({ records: [], isLoading: false, total: 0 });
     const useOrders = createUseRecords('orders', collection);
-    const { result, unmount: u } = renderHook(() => useOrders.find({ status: 'gone' } as any));
+    const { result, unmount: u } = renderHook(() => useOrders.find({ status: 'gone' }));
     unmount = u;
     expect(result.current.orders).toBeUndefined();
   });
@@ -246,7 +253,7 @@ describe('createUseRecords (client)', () => {
   it('find static hook surfaces isLoading', () => {
     mockUseQuery.mockReturnValue({ records: [], isLoading: true, total: 0 });
     const useOrders = createUseRecords('orders', collection);
-    const { result, unmount: u } = renderHook(() => useOrders.find({ status: 'active' } as any));
+    const { result, unmount: u } = renderHook(() => useOrders.find({ status: 'active' }));
     unmount = u;
     expect(result.current.isLoadingOrders).toBe(true);
   });
@@ -256,7 +263,7 @@ describe('createUseRecords (client)', () => {
   it('distinct static hook returns values, isLoading, and error', () => {
     mockUseDistinct.mockReturnValue({ values: ['pending', 'active'], isLoading: false, error: undefined });
     const useOrders = createUseRecords('orders', collection);
-    const { result, unmount: u } = renderHook(() => useOrders.distinct('status' as any));
+    const { result, unmount: u } = renderHook(() => useOrders.distinct('status'));
     unmount = u;
     expect(result.current.values).toEqual(['pending', 'active']);
     expect(result.current.isLoadingOrders).toBe(false);
@@ -264,7 +271,7 @@ describe('createUseRecords (client)', () => {
 
   it('distinct static hook delegates to useCollection.useDistinct with the given field', () => {
     const useOrders = createUseRecords('orders', collection);
-    renderHook(() => useOrders.distinct('status' as any));
+    renderHook(() => useOrders.distinct('status'));
     expect(mockUseDistinct).toHaveBeenCalledWith('status');
   });
 
@@ -302,7 +309,7 @@ describe('createUseRecords (client)', () => {
 
   it('merges additionalQueryProps into id-based query', () => {
     const useOrders = createUseRecords('orders', collection, {
-      additionalQueryProps: { sorts: [['name', 'asc'] as any] },
+      additionalQueryProps: { sorts: [['name', 'asc']] },
     });
     renderHook(() => useOrders.query(['1']));
     expect(mockUseQuery).toHaveBeenCalledWith(
@@ -312,7 +319,7 @@ describe('createUseRecords (client)', () => {
 
   it('merges additionalQueryProps into no-args query', () => {
     const useOrders = createUseRecords('orders', collection, {
-      additionalQueryProps: { sorts: [['name', 'desc'] as any] },
+      additionalQueryProps: { sorts: [['name', 'desc']] },
     });
     renderHook(() => useOrders.query());
     expect(mockUseQuery).toHaveBeenCalledWith(
@@ -322,9 +329,9 @@ describe('createUseRecords (client)', () => {
 
   it('merges additionalQueryProps as defaults when QueryProps are passed explicitly', () => {
     const useOrders = createUseRecords('orders', collection, {
-      additionalQueryProps: { sorts: [['name', 'asc'] as any] },
+      additionalQueryProps: { sorts: [['name', 'asc']] },
     });
-    renderHook(() => useOrders.query({ filters: { status: 'active' } as any }));
+    renderHook(() => useOrders.query({ filters: { status: 'active' } }));
     expect(mockUseQuery).toHaveBeenCalledWith(
       expect.objectContaining({
         filters: { status: 'active' },
@@ -341,7 +348,7 @@ describe('createUseRecords (client)', () => {
     });
     const { result, unmount: u } = renderHook(() => useOrders());
     unmount = u;
-    expect((result.current as any).isSpecial).toBe(true);
+    expect(result.current.isSpecial).toBe(true);
   });
 
   // ─── Extensions ──────────────────────────────────────────────────────────
@@ -351,8 +358,8 @@ describe('createUseRecords (client)', () => {
     const useOrders = createUseRecords('orders', collection, {
       extensions: { getDefault: staticHelper },
     });
-    expect(typeof (useOrders as any).getDefault).toBe('function');
-    (useOrders as any).getDefault();
+    expect(typeof useOrders.getDefault).toBe('function');
+    useOrders.getDefault();
     expect(staticHelper).toHaveBeenCalled();
   });
 });

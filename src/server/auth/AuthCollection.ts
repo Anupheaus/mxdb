@@ -8,7 +8,7 @@
  * createIndexes() to add extra indices (call super.createIndexes() first).
  */
 
-import type { Collection, Db } from 'mongodb';
+import type { Collection, Db, Document, Filter, OptionalUnlessRequiredId, UpdateFilter } from 'mongodb';
 import type { NexusAuthRecord, NexusAuthStore } from '@anupheaus/nexus/common';
 import type { ServerDb } from '../providers';
 import { useDb } from '../providers';
@@ -28,6 +28,18 @@ function toDoc<TRecord extends NexusAuthRecord>(record: TRecord): AuthDoc<TRecor
 function fromDoc<TRecord extends NexusAuthRecord>(doc: AuthDoc<TRecord>): TRecord {
   const { _id, ...rest } = doc;
   return { requestId: _id, ...rest } as unknown as TRecord;
+}
+
+/**
+ * Types a filter or update for the generic auth document. MongoDB's types cannot check a query against a schema that is
+ * still a type parameter (nor shared fragments such as `PENDING_INVITE_FILTER` spread into one), so these only cast.
+ */
+export function asAuthFilter<TRecord extends NexusAuthRecord>(filter: Document): Filter<AuthDoc<TRecord>> {
+  return filter as Filter<AuthDoc<TRecord>>;
+}
+
+function asAuthUpdate<TRecord extends NexusAuthRecord>(update: Document): UpdateFilter<AuthDoc<TRecord>> {
+  return update as UpdateFilter<AuthDoc<TRecord>>;
 }
 
 /** The MongoDB update for a record patch: a field set to `undefined` is removed (`$unset`), every other field is `$set`. */
@@ -69,6 +81,113 @@ export abstract class AuthCollection<TRecord extends NexusAuthRecord> implements
    *  so per-connection routing (Phase 2a) can redirect the SAME `AuthCollection` instance at
    *  different tenant databases without re-running collection setup on every query. */
   #collByServerDb = new WeakMap<ServerDb, Promise<Collection<AuthDoc<TRecord>>>>();
+
+  async create(record: TRecord): Promise<void> {
+    const coll = await this.getColl();
+    await coll.insertOne(toDoc(record) as OptionalUnlessRequiredId<AuthDoc<TRecord>>);
+  }
+
+  // Every key below comes, directly or not, from a REST body or socket handshake. A key that is not a non-empty string
+  // (an object like `{ "$ne": null }` is a MongoDB operator) finds nothing and writes nothing: see isAuthKey (sc-620).
+
+  async findById(requestId: string): Promise<TRecord | undefined> {
+    if (!isAuthKey(requestId)) return undefined;
+    const coll = await this.getColl();
+    const doc = await coll.findOne({ _id: requestId } as Filter<AuthDoc<TRecord>>);
+    return doc ? fromDoc(doc as AuthDoc<TRecord>) : undefined;
+  }
+
+  async findBySessionToken(token: string): Promise<TRecord | undefined> {
+    if (!isAuthKey(token)) return undefined;
+    const coll = await this.getColl();
+    const doc = await coll.findOne({ sessionToken: token } as Filter<AuthDoc<TRecord>>);
+    return doc ? fromDoc(doc as AuthDoc<TRecord>) : undefined;
+  }
+
+  async findByDevice(userId: string, deviceId: string): Promise<TRecord | undefined> {
+    if (!isAuthKey(userId) || !isAuthKey(deviceId)) return undefined;
+    const coll = await this.getColl();
+    const doc = await coll.findOne({ userId, deviceId } as Filter<AuthDoc<TRecord>>);
+    return doc ? fromDoc(doc as AuthDoc<TRecord>) : undefined;
+  }
+
+  /** Not part of NexusAuthStore. Used by device management to list all records for a user regardless of auth mode. */
+  async findAllByUserId(userId: string): Promise<TRecord[]> {
+    if (!isAuthKey(userId)) return [];
+    const coll = await this.getColl();
+    const docs = await coll.find({ userId } as Filter<AuthDoc<TRecord>>).toArray();
+    return docs.map(doc => fromDoc(doc as AuthDoc<TRecord>));
+  }
+
+  /** Pending invites (nexus's `isPendingWebAuthnInvite`) that were created before `createdBeforeMs` (unix ms). */
+  async findStalePendingInvites(createdBeforeMs: number): Promise<TRecord[]> {
+    if (!isFiniteNumber(createdBeforeMs)) return [];
+    const coll = await this.getColl();
+    const docs = await coll.find(asAuthFilter<TRecord>({ ...PENDING_INVITE_FILTER, createdAt: { $lt: createdBeforeMs } })).toArray();
+    return docs.map(doc => fromDoc(doc as AuthDoc<TRecord>));
+  }
+
+  /**
+   * Deletes every pending invite created before `createdBeforeMs` (unix ms) in ONE write, and returns how many. The filter
+   * is re-checked by the delete itself, so an invite that registers while the sweep runs is never deleted.
+   */
+  async deleteStalePendingInvites(createdBeforeMs: number): Promise<number> {
+    if (!isFiniteNumber(createdBeforeMs)) return 0;
+    const coll = await this.getColl();
+    const { deletedCount } = await coll.deleteMany(asAuthFilter<TRecord>({ ...PENDING_INVITE_FILTER, createdAt: { $lt: createdBeforeMs } }));
+    return deletedCount;
+  }
+
+  /**
+   * Deletes the record only while it is still a pending invite, in ONE conditional write, and resolves whether it did. A
+   * device that registered since it was listed is left alone. A key that is not a non-empty string deletes nothing.
+   */
+  async deletePendingInvite(requestId: string): Promise<boolean> {
+    if (!isAuthKey(requestId)) return false;
+    const coll = await this.getColl();
+    const { deletedCount } = await coll.deleteOne(asAuthFilter<TRecord>({ _id: requestId, ...PENDING_INVITE_FILTER }));
+    return deletedCount === 1;
+  }
+
+  /**
+   * Enables a disabled device and removes its old session token, in ONE conditional write, and resolves whether it did.
+   * An enabled device is left alone (its session stays valid), and of two enables that race only one clears a session,
+   * so neither can clear a session issued in between. A key that is not a string changes nothing.
+   */
+  async enableIfDisabled(requestId: string): Promise<boolean> {
+    if (!isAuthKey(requestId)) return false;
+    const coll = await this.getColl();
+    const { matchedCount } = await coll.updateOne({ _id: requestId, isEnabled: { $ne: true } } as Filter<AuthDoc<TRecord>>, asAuthUpdate<TRecord>({ $set: { isEnabled: true }, $unset: { sessionToken: 1 } }));
+    return matchedCount === 1;
+  }
+
+  /** Throws for a key that is not a non-empty string, rather than update whichever record an operator matches. */
+  async update(requestId: string, patch: Partial<TRecord>): Promise<void> {
+    assertAuthKeyForWrite(requestId, 'update');
+    const coll = await this.getColl();
+    const update: Record<string, unknown> = toAuthRecordUpdate(patch);
+    if (Object.keys(update).length > 0) {
+      await coll.updateOne({ _id: requestId } as Filter<AuthDoc<TRecord>>, update);
+    }
+  }
+
+  /**
+   * Deletes every record the dev sign-in route created (`dev-bypass-<userId>`), returning how many. Each is an enabled
+   * device with a live session token, so it keeps signing its holder in (the handshake's session token) after the route
+   * is turned off, until it is deleted.
+   */
+  async deleteDevSignInRecords(): Promise<number> {
+    const coll = await this.getColl();
+    const { deletedCount } = await coll.deleteMany({ _id: { $regex: `^${DEV_SIGN_IN_REQUEST_ID_PREFIX}` } } as Filter<AuthDoc<TRecord>>);
+    return deletedCount;
+  }
+
+  /** Throws for a key that is not a non-empty string, rather than delete whichever record an operator matches. */
+  async delete(requestId: string): Promise<void> {
+    assertAuthKeyForWrite(requestId, 'delete');
+    const coll = await this.getColl();
+    await coll.deleteOne({ _id: requestId } as Filter<AuthDoc<TRecord>>);
+  }
 
   /**
    * Resolves the `ServerDb` this operation should query: the per-connection DB set by the
@@ -133,112 +252,5 @@ export abstract class AuthCollection<TRecord extends NexusAuthRecord> implements
     await coll.createIndex({ userId: 1 });
     await coll.createIndex({ sessionToken: 1 }, { sparse: true });
     await coll.createIndex({ deviceId: 1 }, { sparse: true });
-  }
-
-  async create(record: TRecord): Promise<void> {
-    const coll = await this.getColl();
-    await coll.insertOne(toDoc(record) as any);
-  }
-
-  // Every key below comes, directly or not, from a REST body or socket handshake. A key that is not a non-empty string
-  // (an object like `{ "$ne": null }` is a MongoDB operator) finds nothing and writes nothing: see isAuthKey (sc-620).
-
-  async findById(requestId: string): Promise<TRecord | undefined> {
-    if (!isAuthKey(requestId)) return undefined;
-    const coll = await this.getColl();
-    const doc = await coll.findOne({ _id: requestId } as any);
-    return doc ? fromDoc(doc as AuthDoc<TRecord>) : undefined;
-  }
-
-  async findBySessionToken(token: string): Promise<TRecord | undefined> {
-    if (!isAuthKey(token)) return undefined;
-    const coll = await this.getColl();
-    const doc = await coll.findOne({ sessionToken: token } as any);
-    return doc ? fromDoc(doc as AuthDoc<TRecord>) : undefined;
-  }
-
-  async findByDevice(userId: string, deviceId: string): Promise<TRecord | undefined> {
-    if (!isAuthKey(userId) || !isAuthKey(deviceId)) return undefined;
-    const coll = await this.getColl();
-    const doc = await coll.findOne({ userId, deviceId } as any);
-    return doc ? fromDoc(doc as AuthDoc<TRecord>) : undefined;
-  }
-
-  /** Not part of NexusAuthStore. Used by device management to list all records for a user regardless of auth mode. */
-  async findAllByUserId(userId: string): Promise<TRecord[]> {
-    if (!isAuthKey(userId)) return [];
-    const coll = await this.getColl();
-    const docs = await coll.find({ userId } as any).toArray();
-    return docs.map(doc => fromDoc(doc as AuthDoc<TRecord>));
-  }
-
-  /** Pending invites (nexus's `isPendingWebAuthnInvite`) that were created before `createdBeforeMs` (unix ms). */
-  async findStalePendingInvites(createdBeforeMs: number): Promise<TRecord[]> {
-    if (!isFiniteNumber(createdBeforeMs)) return [];
-    const coll = await this.getColl();
-    const docs = await coll.find({ ...PENDING_INVITE_FILTER, createdAt: { $lt: createdBeforeMs } } as any).toArray();
-    return docs.map(doc => fromDoc(doc as AuthDoc<TRecord>));
-  }
-
-  /**
-   * Deletes every pending invite created before `createdBeforeMs` (unix ms) in ONE write, and returns how many. The filter
-   * is re-checked by the delete itself, so an invite that registers while the sweep runs is never deleted.
-   */
-  async deleteStalePendingInvites(createdBeforeMs: number): Promise<number> {
-    if (!isFiniteNumber(createdBeforeMs)) return 0;
-    const coll = await this.getColl();
-    const { deletedCount } = await coll.deleteMany({ ...PENDING_INVITE_FILTER, createdAt: { $lt: createdBeforeMs } } as any);
-    return deletedCount;
-  }
-
-  /**
-   * Deletes the record only while it is still a pending invite, in ONE conditional write, and resolves whether it did. A
-   * device that registered since it was listed is left alone. A key that is not a non-empty string deletes nothing.
-   */
-  async deletePendingInvite(requestId: string): Promise<boolean> {
-    if (!isAuthKey(requestId)) return false;
-    const coll = await this.getColl();
-    const { deletedCount } = await coll.deleteOne({ _id: requestId, ...PENDING_INVITE_FILTER } as any);
-    return deletedCount === 1;
-  }
-
-  /**
-   * Enables a disabled device and removes its old session token, in ONE conditional write, and resolves whether it did.
-   * An enabled device is left alone (its session stays valid), and of two enables that race only one clears a session,
-   * so neither can clear a session issued in between. A key that is not a string changes nothing.
-   */
-  async enableIfDisabled(requestId: string): Promise<boolean> {
-    if (!isAuthKey(requestId)) return false;
-    const coll = await this.getColl();
-    const { matchedCount } = await coll.updateOne({ _id: requestId, isEnabled: { $ne: true } } as any, { $set: { isEnabled: true }, $unset: { sessionToken: 1 } } as any);
-    return matchedCount === 1;
-  }
-
-  /** Throws for a key that is not a non-empty string, rather than update whichever record an operator matches. */
-  async update(requestId: string, patch: Partial<TRecord>): Promise<void> {
-    assertAuthKeyForWrite(requestId, 'update');
-    const coll = await this.getColl();
-    const update: Record<string, unknown> = toAuthRecordUpdate(patch);
-    if (Object.keys(update).length > 0) {
-      await coll.updateOne({ _id: requestId } as any, update);
-    }
-  }
-
-  /**
-   * Deletes every record the dev sign-in route created (`dev-bypass-<userId>`), returning how many. Each is an enabled
-   * device with a live session token, so it keeps signing its holder in (the handshake's session token) after the route
-   * is turned off, until it is deleted.
-   */
-  async deleteDevSignInRecords(): Promise<number> {
-    const coll = await this.getColl();
-    const { deletedCount } = await coll.deleteMany({ _id: { $regex: `^${DEV_SIGN_IN_REQUEST_ID_PREFIX}` } } as any);
-    return deletedCount;
-  }
-
-  /** Throws for a key that is not a non-empty string, rather than delete whichever record an operator matches. */
-  async delete(requestId: string): Promise<void> {
-    assertAuthKeyForWrite(requestId, 'delete');
-    const coll = await this.getColl();
-    await coll.deleteOne({ _id: requestId } as any);
   }
 }

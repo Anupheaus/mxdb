@@ -4,7 +4,7 @@ import type { UseSeedCollection } from '../../server/seeding';
 
 export type MongoDocOf<RecordType extends Record> = {
   // Luxon `DateTime` fields are persisted as native BSON `Date`s (see `db-transforms.ts`).
-  [K in keyof RecordType as K extends 'id' ? '_id' : K]: RecordType[K] extends DateTime<any> ? Date : RecordType[K];
+  [K in keyof RecordType as K extends 'id' ? '_id' : K]: RecordType[K] extends DateTime<boolean> ? Date : RecordType[K];
 };
 
 export type ServerQueryHints = { [key: string]: unknown };
@@ -33,6 +33,7 @@ export type QueryRequest<
 
 export type QueryResponse = number;
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the bare MXDBCollection must accept and yield any record type; `Record` breaks RecordTypeOfCollection inference
 export interface MXDBCollection<RecordType extends Record = any> {
   name: string;
   type: RecordType;
@@ -56,6 +57,7 @@ export interface MXDBCollectionIndex<RecordType extends Record = Record> {
 /** How the collection is synchronised between client and server */
 export type MXDBSyncMode = 'Synchronised' | 'ServerOnly' | 'ClientOnly';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the bare config must accept any record type's typed index fields
 export interface MXDBCollectionConfig<RecordType extends Record = any> {
   name: string;
   indexes: MXDBCollectionIndex<RecordType>[];

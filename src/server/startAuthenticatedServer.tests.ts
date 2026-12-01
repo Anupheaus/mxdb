@@ -20,8 +20,30 @@ interface SocketAuthCtx {
   setAccount: ReturnType<typeof vi.fn>;
 }
 
+/** What startAuthenticatedServer hands nexus's `configureAuthentication` (the stub returns it as-is) — the parts these tests use. */
+interface CapturedAuthConfig {
+  mode: string;
+  store: { findById(id: string): Promise<unknown> };
+  syncUserToClient: unknown;
+  onGetInviteDetails(userId: string, accountId?: string): Promise<unknown>;
+  onGetUser(userId: string): Promise<unknown>;
+  onResolveConnection(socket: unknown): Promise<unknown>;
+  onResolveRestConnection(req: IncomingMessage): Promise<unknown>;
+}
+
+/** The nexus socket server config startAuthenticatedServer builds — the parts these tests drive. */
+interface CapturedSocketServerConfig {
+  auth: { configuredAuth: CapturedAuthConfig };
+  actions: unknown[];
+  subscriptions: unknown[];
+  onStartup(): Promise<void>;
+  onRegisterRoutes(router: unknown): Promise<void>;
+  onClientConnected(socket: unknown): Promise<void>;
+  onClientDisconnected(socket: unknown): Promise<void>;
+}
+
 const nexus = vi.hoisted(() => ({
-  socketServerConfig: undefined as any,
+  socketServerConfig: undefined as unknown as CapturedSocketServerConfig,
   socketAuthCtx: undefined as unknown as SocketAuthCtx,
   impersonatedUsers: [] as unknown[],
   emittedS2C: [] as unknown[],
@@ -32,7 +54,7 @@ const nexus = vi.hoisted(() => ({
 vi.mock('@anupheaus/nexus/server', async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
   startServer: vi.fn(async (config: unknown) => {
-    nexus.socketServerConfig = config;
+    nexus.socketServerConfig = config as CapturedSocketServerConfig;
     return { app: { isFakeApp: true }, startListening: vi.fn(), stopListening: vi.fn(), updateCertificate: vi.fn() };
   }),
   defineAuthentication: () => ({
@@ -145,7 +167,7 @@ function signInAs(user?: MXDBUser, account?: MXDBAccount): SocketAuthCtx {
   return nexus.socketAuthCtx;
 }
 
-async function disconnect(socketServerConfig: any, socket: ReturnType<typeof makeSocket>, reason = 'transport close') {
+async function disconnect(socketServerConfig: CapturedSocketServerConfig, socket: ReturnType<typeof makeSocket>, reason = 'transport close') {
   socket.fireDisconnect(reason);
   await socketServerConfig.onClientDisconnected(socket);
 }
@@ -312,7 +334,10 @@ describe('startAuthenticatedServer — server wiring', () => {
   it('registers the host app\'s actions and subscriptions after MXDB\'s internal ones', async () => {
     const hostAction = { name: 'hostAction' };
     const hostSubscription = { name: 'hostSubscription' };
-    const { socketServerConfig } = await start({ actions: [hostAction] as any, subscriptions: [hostSubscription] as any });
+    const { socketServerConfig } = await start({
+      actions: [hostAction] as unknown as ServerConfig['actions'],
+      subscriptions: [hostSubscription] as unknown as ServerConfig['subscriptions'],
+    });
 
     expect(socketServerConfig.actions.length).toBeGreaterThan(1);
     expect(socketServerConfig.actions.at(-1)).toBe(hostAction);
@@ -423,7 +448,7 @@ describe('startAuthenticatedServer — server wiring', () => {
     });
 
     it('exposes the MCP endpoint and then the host app\'s own routes', async () => {
-      const onRegisterRoutes = vi.fn(async (router: any) => { router.get('/host-route'); });
+      const onRegisterRoutes = vi.fn(async (router: { get(path: string): void }) => { router.get('/host-route'); });
       const { socketServerConfig } = await start({ onRegisterRoutes });
       const { routes, router } = makeRouter();
 

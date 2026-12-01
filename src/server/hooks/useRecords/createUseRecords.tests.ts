@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Record } from '@anupheaus/common';
 import { createUseRecords } from './createUseRecords';
 
 const mockQuery = vi.fn();
@@ -21,8 +22,16 @@ vi.mock('../../collections/useCollection', () => ({
   }),
 }));
 
+/** The order record these cases use; every field but `id` is optional so each case sets only what it needs. */
+interface Order extends Record {
+  name?: string;
+  status?: string;
+  active?: boolean;
+  createdAt?: string;
+}
+
 describe('createUseRecords (server)', () => {
-  const collection = { name: 'orders', type: {} as any };
+  const collection = { name: 'orders', type: {} as Order };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -100,7 +109,7 @@ describe('createUseRecords (server)', () => {
 
   it('query helper with ids builds $in filter', async () => {
     const useOrders = createUseRecords('orders', collection);
-    await useOrders.query([{ id: '1' } as any, '2']);
+    await useOrders.query([{ id: '1' }, '2']);
     expect(mockQuery).toHaveBeenCalledWith(
       expect.objectContaining({ filters: { id: { $in: ['1', '2'] } } }),
     );
@@ -108,13 +117,13 @@ describe('createUseRecords (server)', () => {
 
   it('query helper with QueryProps passes them through', async () => {
     const useOrders = createUseRecords('orders', collection);
-    await useOrders.query({ filters: { status: 'active' } as any });
+    await useOrders.query({ filters: { status: 'active' } });
     expect(mockQuery).toHaveBeenCalledWith({ filters: { status: 'active' } });
   });
 
   it('merges additionalQueryProps into id-based query', async () => {
     const useOrders = createUseRecords('orders', collection, {
-      additionalQueryProps: { sorts: [['name', 'asc'] as any] },
+      additionalQueryProps: { sorts: [['name', 'asc']] },
     });
     await useOrders.query(['1']);
     expect(mockQuery).toHaveBeenCalledWith(
@@ -134,7 +143,7 @@ describe('createUseRecords (server)', () => {
       helpers: () => ({ isAdmin: true }),
     });
     const result = useOrders();
-    expect((result as any).isAdmin).toBe(true);
+    expect(result.isAdmin).toBe(true);
   });
 
   it('passes base result context to helpers', () => {
@@ -151,14 +160,14 @@ describe('createUseRecords (server)', () => {
     const useOrders = createUseRecords('orders', collection, {
       extensions: { getDefault: staticFn },
     });
-    expect(typeof (useOrders as any).getDefault).toBe('function');
-    (useOrders as any).getDefault();
+    expect(typeof useOrders.getDefault).toBe('function');
+    useOrders.getDefault();
     expect(staticFn).toHaveBeenCalled();
   });
 
   it('merges additionalQueryProps into no-args query', async () => {
     const useOrders = createUseRecords('orders', collection, {
-      additionalQueryProps: { sorts: [['name', 'asc'] as any] },
+      additionalQueryProps: { sorts: [['name', 'asc']] },
     });
     await useOrders.query();
     expect(mockQuery).toHaveBeenCalledWith(
@@ -168,9 +177,9 @@ describe('createUseRecords (server)', () => {
 
   it('caller QueryProps win over additionalQueryProps', async () => {
     const useOrders = createUseRecords('orders', collection, {
-      additionalQueryProps: { sorts: [['name', 'asc'] as any] },
+      additionalQueryProps: { sorts: [['name', 'asc']] },
     });
-    await useOrders.query({ sorts: [['createdAt', 'desc'] as any] });
+    await useOrders.query({ sorts: [['createdAt', 'desc']] });
     expect(mockQuery).toHaveBeenCalledWith({
       sorts: [['createdAt', 'desc']],
     });
@@ -178,7 +187,7 @@ describe('createUseRecords (server)', () => {
 
   it('computed $in filter is not clobbered by additionalQueryProps.filters', async () => {
     const useOrders = createUseRecords('orders', collection, {
-      additionalQueryProps: { filters: { status: 'active' } as any },
+      additionalQueryProps: { filters: { status: 'active' } },
     });
     await useOrders.query(['1', '2']);
     expect(mockQuery).toHaveBeenCalledWith(
@@ -233,7 +242,7 @@ describe('createUseRecords (server)', () => {
   it('static find delegates to col.find with the given filters', async () => {
     mockFind.mockResolvedValue({ id: '1', status: 'active' });
     const useOrders = createUseRecords('orders', collection);
-    const result = await useOrders.find({ status: 'active' } as any);
+    const result = await useOrders.find({ status: 'active' });
     expect(mockFind).toHaveBeenCalledWith({ status: 'active' });
     expect(result).toEqual({ id: '1', status: 'active' });
   });
@@ -241,7 +250,7 @@ describe('createUseRecords (server)', () => {
   it('static find returns undefined when no match', async () => {
     mockFind.mockResolvedValue(undefined);
     const useOrders = createUseRecords('orders', collection);
-    const result = await useOrders.find({ status: 'gone' } as any);
+    const result = await useOrders.find({ status: 'gone' });
     expect(result).toBeUndefined();
   });
 
@@ -250,7 +259,7 @@ describe('createUseRecords (server)', () => {
   it('static distinct delegates to col.distinct with field', async () => {
     mockDistinct.mockResolvedValue([{ id: '1', status: 'pending' }, { id: '2', status: 'active' }, { id: '3', status: 'closed' }]);
     const useOrders = createUseRecords('orders', collection);
-    const result = await useOrders.distinct('status' as any);
+    const result = await useOrders.distinct('status');
     expect(mockDistinct).toHaveBeenCalledWith({ field: 'status' });
     expect(result).toEqual(['pending', 'active', 'closed']);
   });
@@ -258,7 +267,7 @@ describe('createUseRecords (server)', () => {
   it('static distinct passes filters props to col.distinct', async () => {
     mockDistinct.mockResolvedValue([{ id: '1', status: 'active' }]);
     const useOrders = createUseRecords('orders', collection);
-    await useOrders.distinct('status' as any, { filters: { active: true } as any });
+    await useOrders.distinct('status', { filters: { active: true } });
     expect(mockDistinct).toHaveBeenCalledWith({ field: 'status', filters: { active: true } });
   });
 });
