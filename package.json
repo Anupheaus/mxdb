@@ -150,8 +150,8 @@
   "pnpm": {
     "overrides": {
       "socket.io-parser": ">=4.2.7",
-      "engine.io": ">=6.6.7",
-      "ws": ">=8.21.0",
+      "engine.io": ">=6.6.13",
+      "ws": ">=8.23.0",
       "axios": ">=1.16.0",
       "follow-redirects": ">=1.16.2",
       "form-data": ">=4.0.6",
