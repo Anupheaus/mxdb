@@ -16,7 +16,7 @@
  * writes costs a few files, not one each, and the files complete in sequence order.
  */
 import { isOpfsAvailable } from './sqlite-worker-shared';
-import type { OO1Db } from './sqlite-worker-shared';
+import type { Bytes, OO1Db } from './sqlite-worker-shared';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -123,7 +123,7 @@ function decodeParam(param: EncodedParam): unknown {
   return isEncodedBytes(param) ? base64ToBytes(param.$bytes) : param;
 }
 
-function encodeEntries(entries: WalEntry[]): Uint8Array<ArrayBuffer> {
+function encodeEntries(entries: WalEntry[]): Bytes {
   const encoded = entries.map(({ seq, statements }) => ({
     seq,
     statements: statements.map(({ sql, params }) => ({ sql, params: params?.map(encodeParam) })),
@@ -151,7 +151,7 @@ function lastSeqOfFile(name: string): number | undefined {
 
 // ─── Encryption ───────────────────────────────────────────────────────────────
 
-async function encrypt(cryptoKey: CryptoKey, plain: Uint8Array<ArrayBuffer>): Promise<{ iv: Uint8Array<ArrayBuffer>; ciphertext: ArrayBuffer }> {
+async function encrypt(cryptoKey: CryptoKey, plain: Bytes): Promise<{ iv: Bytes; ciphertext: ArrayBuffer }> {
   const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, plain);
   return { iv, ciphertext };

@@ -3,7 +3,7 @@
 // boundaries (OPFS via navigator.storage, Web Locks via navigator.locks) are replaced with in-memory
 // fakes; SQLite itself is the real @sqlite.org/sqlite-wasm build and encryption is real WebCrypto.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { LockRef, OO1Db, Sqlite3 } from './sqlite-worker-shared';
+import type { Bytes, LockRef, OO1Db, Sqlite3 } from './sqlite-worker-shared';
 import { createEncryptedFlushScheduler } from './encryptedFlushScheduler';
 import {
   acquireDbLock,
@@ -90,11 +90,11 @@ async function loadSqlite(): Promise<Sqlite3> {
   return initWithOptions({ print: () => { /* silence */ }, printErr: () => { /* silence */ } });
 }
 
-async function importKey(keyBytes: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+async function importKey(keyBytes: Bytes): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 
-async function encrypt(keyBytes: Uint8Array<ArrayBuffer>, plain: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+async function encrypt(keyBytes: Bytes, plain: Bytes): Promise<Uint8Array> {
   const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await importKey(keyBytes), plain);
   const out = new Uint8Array(IV_LENGTH + ciphertext.byteLength);

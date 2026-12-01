@@ -15,6 +15,12 @@ export type OO1Db = InstanceType<Sqlite3['oo1']['DB']>;
 /** An OPFS file handle's `move` (Chromium, in a worker), which the DOM typings leave out. */
 type MovableFileHandle = FileSystemFileHandle & { move(newName: string): Promise<void> };
 
+/**
+ * Bytes backed by a plain `ArrayBuffer`, which is what Web Crypto accepts. Do not spell it `Uint8Array<ArrayBuffer>`:
+ * apps compile this source with their own TypeScript, and `Uint8Array` is only generic from 5.7.
+ */
+export type Bytes = ReturnType<TextEncoder['encode']>;
+
 /** Mutable ref passed to acquireDbLock / releaseDbLock in place of a module-level variable. */
 export interface LockRef {
   release: (() => void) | null;
@@ -73,7 +79,7 @@ export async function flushEncrypted(s3: Sqlite3, database: OO1Db, cryptoKey: Cr
   if (!isOpfsAvailable()) return false;
   const dbBytes: Uint8Array = s3.capi.sqlite3_js_db_export(database.pointer!, 'main');
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, dbBytes as Uint8Array<ArrayBuffer>);
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, dbBytes as Bytes);
   const root = await navigator.storage.getDirectory();
   const fh = await root.getFileHandle(encryptedFileName, { create: true });
 

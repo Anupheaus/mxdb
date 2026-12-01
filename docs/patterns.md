@@ -262,6 +262,16 @@ const autoSaveSurvey = useAutoSave<Survey>(
 
 ---
 
+## Writing mxdb: apps compile its source with their own TypeScript
+
+This one is for changes to mxdb itself. An app that maps `@anupheaus/mxdb/*` to `../mxdb/src` (Vision does, on
+TypeScript 5.3) type-checks that source with its own compiler, which may be older than mxdb's. `pnpm typecheck` passing
+here does not show it builds there: don't use types or syntax newer than the app's TypeScript. For example,
+`Uint8Array<ArrayBuffer>` needs 5.7, so use `Bytes` from `src/client/db-worker/sqlite-worker-shared.ts`. To check, run
+the app's compiler over this repo: `node ../vision/node_modules/typescript/bin/tsc -p tsconfig.json --noEmit`.
+
+---
+
 ## 8. Folder Grammar (quick reference)
 
 | Concern | Location | Factory / primitive |
